@@ -53,6 +53,7 @@ public class SchemaInitializer implements ApplicationRunner {
                 log.info("Banco de dados inicializado com sucesso.");
             } else {
                 garantirConstraintPerfilUsuarios(conn);
+                garantirConstraintMarcoNotificacoes(conn);
                 if (contarRegistros(conn, "nr_trechos") == 0) {
                     log.info("Populando base de conhecimento de NRs (03_nr_seed.sql)...");
                     executarScript(conn, "db/03_nr_seed.sql");
@@ -70,6 +71,22 @@ public class SchemaInitializer implements ApplicationRunner {
                     ALTER TABLE usuarios DROP CONSTRAINT IF EXISTS ck_usuarios_perfil;
                     ALTER TABLE usuarios ADD CONSTRAINT ck_usuarios_perfil CHECK (
                         perfil IN ('ADMINISTRADOR', 'ADMIN_EMPRESA', 'ESPECIALISTA_SST', 'MEDICO_TRABALHO', 'RH_EMPRESA')
+                    );
+                    """);
+        }
+    }
+
+    private void garantirConstraintMarcoNotificacoes(Connection conn) throws SQLException {
+        if (!tabelaExiste(conn, "notificacoes")) {
+            return;
+        }
+        try (Statement st = conn.createStatement()) {
+            st.execute("""
+                    ALTER TABLE notificacoes DROP CONSTRAINT IF EXISTS ck_notif_marco;
+                    ALTER TABLE notificacoes ADD CONSTRAINT ck_notif_marco CHECK (
+                        (tipo = 'PREVENTIVO' AND marco_dias IN (30, 15, 14, 7))
+                        OR (tipo = 'URGENCIA' AND marco_dias = 0)
+                        OR (tipo NOT IN ('PREVENTIVO', 'URGENCIA') AND marco_dias IS NULL)
                     );
                     """);
         }

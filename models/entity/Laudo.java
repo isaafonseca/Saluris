@@ -89,8 +89,11 @@ public class Laudo extends TenantAuditableEntity {
         if (status != StatusLaudo.REVISADO_PENDENTE) {
             throw new RegraNegocioException("Somente laudos em revisão podem ser reenviados.");
         }
+        Usuario medicoResponsavel = this.assinatura != null ? this.assinatura.getMedico() : null;
         this.arquivo = novoArquivo;
-        this.assinatura = null;
+        this.assinatura = medicoResponsavel != null
+                ? AssinaturaMedica.atribuidaA(medicoResponsavel, getEmpresaId())
+                : null;
         this.status = StatusLaudo.AGUARDANDO_ASSINATURA;
     }
 

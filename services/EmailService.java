@@ -101,8 +101,7 @@ public class EmailService {
 
     private static OffsetDateTime proximoHorarioRotina() {
         ZonedDateTime agora = ZonedDateTime.now(FUSO_BR);
-        ZonedDateTime hojeAsOito = agora.with(LocalTime.of(8, 0, 0));
-        ZonedDateTime proximo = agora.isBefore(hojeAsOito) ? hojeAsOito : hojeAsOito.plusDays(1);
-        return proximo.toOffsetDateTime();
+        ZonedDateTime proximaMeiaNoite = agora.toLocalDate().plusDays(1).atTime(LocalTime.MIDNIGHT).atZone(FUSO_BR);
+        return proximaMeiaNoite.toOffsetDateTime();
     }
 }

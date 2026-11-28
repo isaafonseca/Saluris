@@ -89,6 +89,7 @@ public class MatrizExameService {
     private final ColaboradorRepository colaboradorRepository;
     private final ExameRepository exameRepository;
     private final ExameService exameService;
+    private final AuditoriaService auditoriaService;
 
     public MatrizExameService(MatrizExameRepository matrizRepository,
             FuncaoRepository funcaoRepository,
@@ -97,7 +98,8 @@ public class MatrizExameService {
             UsuarioRepository usuarioRepository,
             ColaboradorRepository colaboradorRepository,
             ExameRepository exameRepository,
-            ExameService exameService) {
+            ExameService exameService,
+            AuditoriaService auditoriaService) {
         this.matrizRepository = matrizRepository;
         this.funcaoRepository = funcaoRepository;
         this.setorRepository = setorRepository;
@@ -106,6 +108,7 @@ public class MatrizExameService {
         this.colaboradorRepository = colaboradorRepository;
         this.exameRepository = exameRepository;
         this.exameService = exameService;
+        this.auditoriaService = auditoriaService;
     }
 
     @Transactional(readOnly = true)
@@ -154,6 +157,10 @@ public class MatrizExameService {
 
         MatrizExame salva = matrizRepository.save(m);
         List<ColaboradorAfetado> afetados = sincronizarColaboradoresDaCombinacao(salva);
+        auditoriaService.registrar("CRIAR_MATRIZ_EXAME", "matriz_exames", salva.getId(), empresaId,
+                Map.of("funcao", funcao.getNome(), "setor", setor.getNome(),
+                        "tipoExame", tipoExame.getNome(), "periodicidadeMeses", salva.getPeriodicidadeMeses(),
+                        "colaboradoresAfetados", afetados.size()));
         return new ResultadoMatrizResponse(paraResposta(salva), afetados);
     }
 
@@ -174,6 +181,10 @@ public class MatrizExameService {
         m.setConfiguradoPor(autor);
 
         List<ColaboradorAfetado> afetados = sincronizarColaboradoresDaCombinacao(m);
+        auditoriaService.registrar("ATUALIZAR_MATRIZ_EXAME", "matriz_exames", m.getId(), empresaId,
+                Map.of("funcao", m.getFuncao().getNome(), "setor", m.getSetor().getNome(),
+                        "tipoExame", m.getTipoExame().getNome(), "periodicidadeMeses", m.getPeriodicidadeMeses(),
+                        "colaboradoresAfetados", afetados.size()));
         return new ResultadoMatrizResponse(paraResposta(m), afetados);
     }
 
@@ -182,6 +193,9 @@ public class MatrizExameService {
         Long empresaId = TenantContext.resolverEmpresaId(null);
         MatrizExame m = matrizRepository.findByIdAndEmpresaId(id, empresaId)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Configuração da matriz não encontrada."));
+        String funcaoNome = m.getFuncao().getNome();
+        String setorNome = m.getSetor().getNome();
+        String tipoExameNome = m.getTipoExame().getNome();
         List<Colaborador> colabs = colaboradorRepository.findByEmpresaIdAndFuncaoIdAndSetorIdAndAtivoTrue(
                 empresaId, m.getFuncao().getId(), m.getSetor().getId());
         for (Colaborador c : colabs) {
@@ -192,6 +206,8 @@ public class MatrizExameService {
             }
         }
         matrizRepository.delete(m);
+        auditoriaService.registrar("EXCLUIR_MATRIZ_EXAME", "matriz_exames", id, empresaId,
+                Map.of("funcao", funcaoNome, "setor", setorNome, "tipoExame", tipoExameNome));
     }
 
     private List<ColaboradorAfetado> sincronizarColaboradoresDaCombinacao(MatrizExame m) {

@@ -25,7 +25,7 @@ const PERFIS_EMPRESA_FILTRO = ['ADMIN_EMPRESA', ...PERFIS_OPERACIONAIS_EMPRESA];
 
 export function UsuariosPage() {
   const toast = useToast();
-  const { user, isAdmin: isGlobalAdmin, isAdminEmpresa: isCompanyAdmin } = useAuth();
+  const { user, isAdmin: isGlobalAdmin, isAdminEmpresa: isCompanyAdmin, refreshUser } = useAuth();
 
   const [usuarios, setUsuarios] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -116,7 +116,7 @@ export function UsuariosPage() {
 
     const errs = {};
     if (!form.nome.trim()) errs.nome = 'Informe o nome completo.';
-    if (!editingUser && !form.email.trim()) errs.email = 'Informe o e-mail.';
+    if (!form.email.trim()) errs.email = 'Informe o e-mail.';
     const empresaIdResolvida = requiresEmpresa
       ? Number(form.empresaId || user?.empresaId)
       : null;
@@ -134,6 +134,7 @@ export function UsuariosPage() {
 
     const payload = {
       nome: form.nome.trim(),
+      email: form.email.trim(),
       perfil: effectivePerfil,
       empresaId: requiresEmpresa ? empresaIdResolvida : null,
       crm: requiresCrm ? form.crm.trim() : null,
@@ -145,11 +146,11 @@ export function UsuariosPage() {
       if (editingUser) {
         await api.put(`/usuarios/${editingUser.id}`, payload);
         toast.success('Usuário atualizado com sucesso.');
+        if (editingUser.id === user?.id) {
+          await refreshUser();
+        }
       } else {
-        const res = await api.post('/usuarios', {
-          ...payload,
-          email: form.email.trim(),
-        });
+        const res = await api.post('/usuarios', payload);
         toast.success('Usuário criado com sucesso.');
         if (res?.senhaTemporaria) {
           setTempPasswordInfo({
@@ -460,16 +461,19 @@ export function UsuariosPage() {
 
           <FormField
             label="E-mail"
-            required={!editingUser}
+            required
             error={fieldErrors.email}
-            hint={editingUser ? 'O e-mail não pode ser alterado após o cadastro.' : undefined}
+            hint={
+              editingUser
+                ? 'Ao alterar o e-mail, o novo endereço passa a valer para os próximos acessos.'
+                : undefined
+            }
           >
             <input
               type="email"
               className="form-control"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
-              disabled={!!editingUser}
               required
             />
           </FormField>

@@ -5,6 +5,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -18,10 +19,14 @@ import br.com.saluris.security.Perfis;
 import br.com.saluris.service.ColaboradorService;
 import br.com.saluris.shared.dto.PageResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 
 @RestController
 @RequestMapping("/api/colaboradores")
 public class ColaboradorController {
+
+    public record AtivoRequest(@NotNull Boolean ativo) {
+    }
 
     private final ColaboradorService colaboradorService;
 
@@ -59,5 +64,12 @@ public class ColaboradorController {
     public ColaboradorService.ResultadoColaboradorResponse atualizar(@PathVariable Long id,
             @Valid @RequestBody ColaboradorService.ColaboradorUpdateRequest req) {
         return colaboradorService.atualizar(id, req);
+    }
+
+    @PatchMapping("/{id}/ativo")
+    @PreAuthorize(Perfis.RH)
+    public ColaboradorService.ColaboradorResponse alterarAtivo(@PathVariable Long id,
+            @Valid @RequestBody AtivoRequest req) {
+        return colaboradorService.alterarAtivo(id, req.ativo());
     }
 }

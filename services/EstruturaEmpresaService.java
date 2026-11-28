@@ -1,6 +1,7 @@
 package br.com.saluris.service;
 
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,13 +52,16 @@ public class EstruturaEmpresaService {
     private final UnidadeRepository unidadeRepository;
     private final FuncaoRepository funcaoRepository;
     private final SetorRepository setorRepository;
+    private final AuditoriaService auditoriaService;
 
     public EstruturaEmpresaService(UnidadeRepository unidadeRepository,
             FuncaoRepository funcaoRepository,
-            SetorRepository setorRepository) {
+            SetorRepository setorRepository,
+            AuditoriaService auditoriaService) {
         this.unidadeRepository = unidadeRepository;
         this.funcaoRepository = funcaoRepository;
         this.setorRepository = setorRepository;
+        this.auditoriaService = auditoriaService;
     }
 
     // --- Unidades ---
@@ -90,7 +94,10 @@ public class EstruturaEmpresaService {
         u.setNome(nome);
         u.setCidade(limpar(form.cidade()));
         u.setUf(form.uf() != null && !form.uf().isBlank() ? form.uf().trim().toUpperCase() : null);
-        return paraResposta(unidadeRepository.save(u));
+        Unidade salva = unidadeRepository.save(u);
+        auditoriaService.registrar("CRIAR_UNIDADE", "unidades", salva.getId(), empresaId,
+                Map.of("nome", salva.getNome()));
+        return paraResposta(salva);
     }
 
     @Transactional
@@ -104,6 +111,8 @@ public class EstruturaEmpresaService {
         u.setNome(nome);
         u.setCidade(limpar(form.cidade()));
         u.setUf(form.uf() != null && !form.uf().isBlank() ? form.uf().trim().toUpperCase() : null);
+        auditoriaService.registrar("ATUALIZAR_UNIDADE", "unidades", u.getId(), u.getEmpresaId(),
+                Map.of("nome", u.getNome()));
         return paraResposta(u);
     }
 
@@ -111,6 +120,8 @@ public class EstruturaEmpresaService {
     public UnidadeResponse alterarAtivoUnidade(Long id, boolean ativo) {
         Unidade u = buscarUnidade(id);
         u.setAtiva(ativo);
+        auditoriaService.registrar(ativo ? "ATIVAR_UNIDADE" : "DESATIVAR_UNIDADE",
+                "unidades", u.getId(), u.getEmpresaId(), Map.of("nome", u.getNome(), "ativo", ativo));
         return paraResposta(u);
     }
 
@@ -153,7 +164,10 @@ public class EstruturaEmpresaService {
         f.setEmpresaId(empresaId);
         f.setNome(nome);
         f.setDescricao(limpar(form.descricao()));
-        return paraResposta(funcaoRepository.save(f));
+        Funcao salva = funcaoRepository.save(f);
+        auditoriaService.registrar("CRIAR_FUNCAO", "funcoes", salva.getId(), empresaId,
+                Map.of("nome", salva.getNome()));
+        return paraResposta(salva);
     }
 
     @Transactional
@@ -166,6 +180,8 @@ public class EstruturaEmpresaService {
         }
         f.setNome(nome);
         f.setDescricao(limpar(form.descricao()));
+        auditoriaService.registrar("ATUALIZAR_FUNCAO", "funcoes", f.getId(), f.getEmpresaId(),
+                Map.of("nome", f.getNome()));
         return paraResposta(f);
     }
 
@@ -173,6 +189,8 @@ public class EstruturaEmpresaService {
     public FuncaoResponse alterarAtivoFuncao(Long id, boolean ativo) {
         Funcao f = buscarFuncao(id);
         f.setAtiva(ativo);
+        auditoriaService.registrar(ativo ? "ATIVAR_FUNCAO" : "DESATIVAR_FUNCAO",
+                "funcoes", f.getId(), f.getEmpresaId(), Map.of("nome", f.getNome(), "ativo", ativo));
         return paraResposta(f);
     }
 
@@ -215,7 +233,10 @@ public class EstruturaEmpresaService {
         s.setEmpresaId(empresaId);
         s.setNome(nome);
         s.setDescricao(limpar(form.descricao()));
-        return paraResposta(setorRepository.save(s));
+        Setor salvo = setorRepository.save(s);
+        auditoriaService.registrar("CRIAR_SETOR", "setores", salvo.getId(), empresaId,
+                Map.of("nome", salvo.getNome()));
+        return paraResposta(salvo);
     }
 
     @Transactional
@@ -228,6 +249,8 @@ public class EstruturaEmpresaService {
         }
         s.setNome(nome);
         s.setDescricao(limpar(form.descricao()));
+        auditoriaService.registrar("ATUALIZAR_SETOR", "setores", s.getId(), s.getEmpresaId(),
+                Map.of("nome", s.getNome()));
         return paraResposta(s);
     }
 
@@ -235,6 +258,8 @@ public class EstruturaEmpresaService {
     public SetorResponse alterarAtivoSetor(Long id, boolean ativo) {
         Setor s = buscarSetor(id);
         s.setAtivo(ativo);
+        auditoriaService.registrar(ativo ? "ATIVAR_SETOR" : "DESATIVAR_SETOR",
+                "setores", s.getId(), s.getEmpresaId(), Map.of("nome", s.getNome(), "ativo", ativo));
         return paraResposta(s);
     }
 

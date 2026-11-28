@@ -113,6 +113,7 @@ public class ColaboradorService {
     private final UsuarioRepository usuarioRepository;
     private final ExameService exameService;
     private final NotificacaoService notificacaoService;
+    private final AuditoriaService auditoriaService;
 
     public ColaboradorService(ColaboradorRepository colaboradorRepository,
             UnidadeRepository unidadeRepository,
@@ -122,7 +123,8 @@ public class ColaboradorService {
             ExameRepository exameRepository,
             UsuarioRepository usuarioRepository,
             ExameService exameService,
-            NotificacaoService notificacaoService) {
+            NotificacaoService notificacaoService,
+            AuditoriaService auditoriaService) {
         this.colaboradorRepository = colaboradorRepository;
         this.unidadeRepository = unidadeRepository;
         this.funcaoRepository = funcaoRepository;
@@ -132,6 +134,7 @@ public class ColaboradorService {
         this.usuarioRepository = usuarioRepository;
         this.exameService = exameService;
         this.notificacaoService = notificacaoService;
+        this.auditoriaService = auditoriaService;
     }
 
     @Transactional(readOnly = true)
@@ -197,6 +200,8 @@ public class ColaboradorService {
         c.setCriadoPor(criador);
 
         Colaborador salvo = colaboradorRepository.save(c);
+        auditoriaService.registrar("CRIAR_COLABORADOR", "colaboradores", salvo.getId(), empresaId,
+                Map.of("nome", salvo.getNome(), "funcao", funcao.getNome(), "setor", setor.getNome()));
         return gerarExamesDaMatriz(salvo, true);
     }
 
@@ -235,6 +240,9 @@ public class ColaboradorService {
             c.setAtivo(req.ativo());
         }
 
+        auditoriaService.registrar("ATUALIZAR_COLABORADOR", "colaboradores", c.getId(), empresaId,
+                Map.of("nome", c.getNome(), "funcao", funcao.getNome(), "setor", setor.getNome(), "ativo", c.isAtivo()));
+
         if (mudouFuncaoOuSetor && c.isAtivo()) {
             return sincronizarMudancaFuncaoSetor(c);
         }
@@ -245,6 +253,17 @@ public class ColaboradorService {
                 paraResposta(c, calcularPiorStatus(exames)),
                 List.of(),
                 !matriz.isEmpty());
+    }
+
+    @Transactional
+    public ColaboradorResponse alterarAtivo(Long id, boolean ativo) {
+        Colaborador c = buscarDoTenant(id);
+        c.setAtivo(ativo);
+        auditoriaService.registrar(ativo ? "ATIVAR_COLABORADOR" : "DESATIVAR_COLABORADOR",
+                "colaboradores", c.getId(), c.getEmpresaId(),
+                Map.of("nome", c.getNome(), "ativo", ativo));
+        List<Exame> exames = exameRepository.findByColaboradorIdOrderByDataVencimentoAsc(c.getId());
+        return paraResposta(c, calcularPiorStatus(exames));
     }
 
     private ResultadoColaboradorResponse gerarExamesDaMatriz(Colaborador c, boolean novoCadastro) {

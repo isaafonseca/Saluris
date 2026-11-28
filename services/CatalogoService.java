@@ -1,6 +1,7 @@
 package br.com.saluris.service;
 
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -57,13 +58,16 @@ public class CatalogoService {
     private final TipoExameRepository tipoExameRepository;
     private final TipoDocumentoRepository tipoDocumentoRepository;
     private final TipoLaudoRepository tipoLaudoRepository;
+    private final AuditoriaService auditoriaService;
 
     public CatalogoService(TipoExameRepository tipoExameRepository,
             TipoDocumentoRepository tipoDocumentoRepository,
-            TipoLaudoRepository tipoLaudoRepository) {
+            TipoLaudoRepository tipoLaudoRepository,
+            AuditoriaService auditoriaService) {
         this.tipoExameRepository = tipoExameRepository;
         this.tipoDocumentoRepository = tipoDocumentoRepository;
         this.tipoLaudoRepository = tipoLaudoRepository;
+        this.auditoriaService = auditoriaService;
     }
 
     // --- Tipos de Exame ---
@@ -86,7 +90,10 @@ public class CatalogoService {
         t.setNome(nome);
         t.setDescricao(limpar(form.descricao()));
         t.setObservacoesTecnicas(limpar(form.observacoesTecnicas()));
-        return paraResposta(tipoExameRepository.save(t));
+        TipoExame salvo = tipoExameRepository.save(t);
+        auditoriaService.registrar("CRIAR_TIPO_EXAME", "tipos_exame", salvo.getId(), null,
+                Map.of("nome", salvo.getNome()));
+        return paraResposta(salvo);
     }
 
     @Transactional
@@ -100,6 +107,8 @@ public class CatalogoService {
         t.setNome(nome);
         t.setDescricao(limpar(form.descricao()));
         t.setObservacoesTecnicas(limpar(form.observacoesTecnicas()));
+        auditoriaService.registrar("ATUALIZAR_TIPO_EXAME", "tipos_exame", t.getId(), null,
+                Map.of("nome", t.getNome()));
         return paraResposta(t);
     }
 
@@ -108,6 +117,8 @@ public class CatalogoService {
         TipoExame t = tipoExameRepository.findById(id)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Tipo de exame não encontrado."));
         t.setAtivo(ativo);
+        auditoriaService.registrar(ativo ? "ATIVAR_TIPO_EXAME" : "DESATIVAR_TIPO_EXAME",
+                "tipos_exame", t.getId(), null, Map.of("nome", t.getNome(), "ativo", ativo));
         return paraResposta(t);
     }
 
@@ -137,7 +148,10 @@ public class CatalogoService {
         t.setNome(nome);
         t.setDescricao(limpar(form.descricao()));
         t.setPeriodicidadePadraoMeses(form.periodicidadePadraoMeses());
-        return paraResposta(tipoDocumentoRepository.save(t));
+        TipoDocumento salvo = tipoDocumentoRepository.save(t);
+        auditoriaService.registrar("CRIAR_TIPO_DOCUMENTO", "tipos_documento", salvo.getId(), null,
+                Map.of("sigla", salvo.getSigla(), "nome", salvo.getNome()));
+        return paraResposta(salvo);
     }
 
     @Transactional
@@ -157,6 +171,8 @@ public class CatalogoService {
         t.setNome(nome);
         t.setDescricao(limpar(form.descricao()));
         t.setPeriodicidadePadraoMeses(form.periodicidadePadraoMeses());
+        auditoriaService.registrar("ATUALIZAR_TIPO_DOCUMENTO", "tipos_documento", t.getId(), null,
+                Map.of("sigla", t.getSigla(), "nome", t.getNome()));
         return paraResposta(t);
     }
 
@@ -165,6 +181,8 @@ public class CatalogoService {
         TipoDocumento t = tipoDocumentoRepository.findById(id)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Tipo de documento não encontrado."));
         t.setAtivo(ativo);
+        auditoriaService.registrar(ativo ? "ATIVAR_TIPO_DOCUMENTO" : "DESATIVAR_TIPO_DOCUMENTO",
+                "tipos_documento", t.getId(), null, Map.of("sigla", t.getSigla(), "ativo", ativo));
         return paraResposta(t);
     }
 
@@ -188,7 +206,10 @@ public class CatalogoService {
         t.setNome(nome);
         t.setDescricao(limpar(form.descricao()));
         t.setObservacoes(limpar(form.observacoes()));
-        return paraResposta(tipoLaudoRepository.save(t));
+        TipoLaudo salvo = tipoLaudoRepository.save(t);
+        auditoriaService.registrar("CRIAR_TIPO_LAUDO", "tipos_laudo", salvo.getId(), null,
+                Map.of("nome", salvo.getNome()));
+        return paraResposta(salvo);
     }
 
     @Transactional
@@ -202,6 +223,8 @@ public class CatalogoService {
         t.setNome(nome);
         t.setDescricao(limpar(form.descricao()));
         t.setObservacoes(limpar(form.observacoes()));
+        auditoriaService.registrar("ATUALIZAR_TIPO_LAUDO", "tipos_laudo", t.getId(), null,
+                Map.of("nome", t.getNome()));
         return paraResposta(t);
     }
 
@@ -210,6 +233,8 @@ public class CatalogoService {
         TipoLaudo t = tipoLaudoRepository.findById(id)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Tipo de laudo não encontrado."));
         t.setAtivo(ativo);
+        auditoriaService.registrar(ativo ? "ATIVAR_TIPO_LAUDO" : "DESATIVAR_TIPO_LAUDO",
+                "tipos_laudo", t.getId(), null, Map.of("nome", t.getNome(), "ativo", ativo));
         return paraResposta(t);
     }
 

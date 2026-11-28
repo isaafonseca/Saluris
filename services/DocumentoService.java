@@ -57,17 +57,20 @@ public class DocumentoService {
     private final UsuarioRepository usuarioRepository;
     private final ArquivoStorageService arquivoStorageService;
     private final NotificacaoService notificacaoService;
+    private final AuditoriaService auditoriaService;
 
     public DocumentoService(DocumentoRepository documentoRepository,
             TipoDocumentoRepository tipoDocumentoRepository,
             UsuarioRepository usuarioRepository,
             ArquivoStorageService arquivoStorageService,
-            NotificacaoService notificacaoService) {
+            NotificacaoService notificacaoService,
+            AuditoriaService auditoriaService) {
         this.documentoRepository = documentoRepository;
         this.tipoDocumentoRepository = tipoDocumentoRepository;
         this.usuarioRepository = usuarioRepository;
         this.arquivoStorageService = arquivoStorageService;
         this.notificacaoService = notificacaoService;
+        this.auditoriaService = auditoriaService;
     }
 
     @Transactional(readOnly = true)
@@ -94,9 +97,8 @@ public class DocumentoService {
         if (titulo == null || titulo.isBlank()) {
             throw new RegraNegocioException("Informe o título do documento.");
         }
-        if (dataEmissao == null) {
-            throw new RegraNegocioException("Informe a data de emissão do documento.");
-        }
+        LocalDate hoje = LocalDate.now();
+        LocalDate emissaoFinal = dataEmissao != null ? dataEmissao : hoje;
         Long empresaId = TenantContext.resolverEmpresaId(null);
 
         TipoDocumento tipo = tipoDocumentoRepository.findById(tipoDocumentoId)
@@ -104,8 +106,8 @@ public class DocumentoService {
 
         LocalDate validadeFinal = dataValidade != null
                 ? dataValidade
-                : dataEmissao.plusMonths(tipo.getPeriodicidadePadraoMeses());
-        if (!validadeFinal.isAfter(dataEmissao)) {
+                : emissaoFinal.plusMonths(tipo.getPeriodicidadePadraoMeses());
+        if (!validadeFinal.isAfter(emissaoFinal)) {
             throw new RegraNegocioException("A data de validade deve ser posterior à data de emissão.");
         }
 
@@ -124,7 +126,6 @@ public class DocumentoService {
                 .orElse(1);
 
         ArquivoPdf pdf = arquivoStorageService.armazenarPdf(arquivo, empresaId);
-        LocalDate hoje = LocalDate.now();
         StatusValidade statusVal = ValidadeCalculator.classificar(validadeFinal, hoje);
 
         Documento d = new Documento();
@@ -134,7 +135,7 @@ public class DocumentoService {
         d.setTitulo(titulo.trim());
         d.setDescricao(descricao != null && !descricao.isBlank() ? descricao.trim() : null);
         d.setVersao(proximaVersao);
-        d.setDataEmissao(dataEmissao);
+        d.setDataEmissao(emissaoFinal);
         d.setDataValidade(validadeFinal);
         d.setStatusValidade(statusVal);
         d.setArquivo(pdf);
@@ -142,15 +143,31 @@ public class DocumentoService {
 
         Documento salvo = documentoRepository.save(d);
 
+        auditoriaService.registrar("CRIAR_DOCUMENTO", "documentos", salvo.getId(), empresaId,
+                Map.of("sigla", tipo.getSigla(), "titulo", salvo.getTitulo(),
+                        "versao", salvo.getVersao(), "dataValidade", salvo.getDataValidade().toString(),
+                        "arquivo", pdf.getNome()));
+
+        List<Usuario> responsaveis = usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
+                empresaId, Set.of(Perfil.RH_EMPRESA, Perfil.ESPECIALISTA_SST));
+
         if (statusVal == StatusValidade.VENCIDO) {
             String t = "Documento SST cadastrado já vencido: " + tipo.getSigla() + " - " + salvo.getTitulo();
             String msg = "O documento " + tipo.getSigla() + " (" + salvo.getTitulo()
                     + ", versão " + salvo.getVersao() + ") foi registrado com data de validade "
                     + salvo.getDataValidade() + ", encontrando-se vencido.";
-            List<Usuario> responsaveis = usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
-                    empresaId, Set.of(Perfil.RH_EMPRESA, Perfil.ESPECIALISTA_SST));
             for (Usuario resp : responsaveis) {
                 notificacaoService.registrarAlertaDocumento(resp, salvo, 0, hoje, t, msg);
+            }
+        } else if (statusVal == StatusValidade.PROXIMO_VENCIMENTO) {
+            // RF12: dispara alerta preventivo imediato caso já nasça dentro da janela de aviso (<= 30 dias)
+            long dias = ValidadeCalculator.diasParaVencer(validadeFinal, hoje);
+            int marco = dias <= 7 ? 7 : (dias <= 14 ? 14 : (dias <= 15 ? 15 : 30));
+            String t = "Alerta (" + dias + " dia(s)) - Documento SST próximo do vencimento: " + tipo.getSigla();
+            String msg = "O documento " + tipo.getSigla() + " (" + salvo.getTitulo() + ", v" + salvo.getVersao()
+                    + ") vencerá em " + salvo.getDataValidade() + " (faltam " + dias + " dia(s)).";
+            for (Usuario resp : responsaveis) {
+                notificacaoService.registrarAlertaDocumento(resp, salvo, marco, hoje, t, msg);
             }
         }
 

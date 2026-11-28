@@ -154,7 +154,10 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
 
     private void garantirAdminEmpresaDemo() {
         empresaRepository.findByCnpj("11222333000181").ifPresent(emp -> {
-            if (usuarioRepository.findByEmailIgnoreCase("empresa@saluris.com.br").isEmpty()) {
+            boolean possuiAdminEmpresa = usuarioRepository
+                    .findFirstByEmpresaIdAndPerfilOrderByIdAsc(emp.getId(), Perfil.ADMIN_EMPRESA)
+                    .isPresent();
+            if (!possuiAdminEmpresa && usuarioRepository.findByEmailIgnoreCase("empresa@saluris.com.br").isEmpty()) {
                 String hash = passwordEncoder.encode(SENHA_PADRAO);
                 criarUsuario("Mariana Costa (Conta Principal PortoLog)", "empresa@saluris.com.br",
                         hash, Perfil.ADMIN_EMPRESA, emp.getId(), null, null);

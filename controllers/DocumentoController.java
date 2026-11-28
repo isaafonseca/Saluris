@@ -48,7 +48,7 @@ public class DocumentoController {
             @RequestParam Long tipoDocumentoId,
             @RequestParam String titulo,
             @RequestParam(required = false) String descricao,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataEmissao,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataEmissao,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataValidade,
             @RequestParam(required = false) Long documentoBaseId,
             @RequestParam("arquivo") MultipartFile arquivo) {
@@ -57,7 +57,7 @@ public class DocumentoController {
     }
 
     @GetMapping("/{id}/arquivo")
-    @PreAuthorize(Perfis.CONFORMIDADE)
+    @PreAuthorize(Perfis.OPERACIONAL)
     public ResponseEntity<byte[]> baixarArquivo(@PathVariable Long id) {
         ArquivoStorageService.PdfCarregado pdf = documentoService.baixarArquivo(id);
         return ResponseEntity.ok()

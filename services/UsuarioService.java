@@ -3,6 +3,7 @@ package br.com.saluris.service;
 import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.springframework.security.access.AccessDeniedException;
@@ -49,10 +50,15 @@ public class UsuarioService {
 
     public record UsuarioUpdateRequest(
             @NotBlank(message = "Informe o nome") @Size(max = 150) String nome,
+            @Email(message = "E-mail inválido") @Size(max = 255) String email,
             @NotNull(message = "Informe o perfil") Perfil perfil,
             Long empresaId,
             @Size(max = 20) String crm,
             @Size(max = 2) String crmUf) {
+
+        public UsuarioUpdateRequest(String nome, Perfil perfil, Long empresaId, String crm, String crmUf) {
+            this(nome, null, perfil, empresaId, crm, crmUf);
+        }
     }
 
     public record UsuarioResponse(
@@ -203,6 +209,15 @@ public class UsuarioService {
         validarPerfilEEmpresa(req.perfil(), empresaIdAlvo, req.crm(), req.crmUf());
         if (u.getId() != null && !java.util.Objects.equals(u.getEmpresaId(), empresaIdAlvo)) {
             throw new RegraNegocioException("Não é permitido alterar o vínculo de empresa de um usuário já existente.");
+        }
+        if (req.email() != null && !req.email().isBlank()) {
+            String novoEmail = req.email().trim().toLowerCase(Locale.ROOT);
+            usuarioRepository.findByEmailIgnoreCase(novoEmail)
+                    .filter(outro -> !outro.getId().equals(u.getId()))
+                    .ifPresent(outro -> {
+                        throw new ConflitoException("Já existe outro usuário cadastrado com este e-mail.");
+                    });
+            u.setEmail(novoEmail);
         }
         u.setNome(req.nome().trim());
         u.setPerfil(req.perfil());

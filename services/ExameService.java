@@ -2,7 +2,9 @@ package br.com.saluris.service;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.springframework.data.domain.Page;
@@ -14,6 +16,7 @@ import org.springframework.web.multipart.MultipartFile;
 import br.com.saluris.domain.entity.ArquivoPdf;
 import br.com.saluris.domain.entity.AssinaturaMedica;
 import br.com.saluris.domain.entity.Colaborador;
+import br.com.saluris.domain.entity.Documento;
 import br.com.saluris.domain.entity.Exame;
 import br.com.saluris.domain.entity.MatrizExame;
 import br.com.saluris.domain.entity.TipoExame;
@@ -24,7 +27,9 @@ import br.com.saluris.domain.enums.StatusValidade;
 import br.com.saluris.domain.enums.TipoNotificacao;
 import br.com.saluris.exception.RecursoNaoEncontradoException;
 import br.com.saluris.exception.RegraNegocioException;
+import br.com.saluris.repository.DocumentoRepository;
 import br.com.saluris.repository.ExameRepository;
+import br.com.saluris.repository.MatrizExameRepository;
 import br.com.saluris.repository.UsuarioRepository;
 import br.com.saluris.shared.dto.PageResponse;
 import br.com.saluris.shared.util.ValidadeCalculator;
@@ -78,20 +83,29 @@ public class ExameService {
 
     private final ExameRepository exameRepository;
     private final UsuarioRepository usuarioRepository;
+    private final DocumentoRepository documentoRepository;
+    private final MatrizExameRepository matrizExameRepository;
     private final ArquivoStorageService arquivoStorageService;
     private final NotificacaoService notificacaoService;
     private final EmailService emailService;
+    private final AuditoriaService auditoriaService;
 
     public ExameService(ExameRepository exameRepository,
             UsuarioRepository usuarioRepository,
+            DocumentoRepository documentoRepository,
+            MatrizExameRepository matrizExameRepository,
             ArquivoStorageService arquivoStorageService,
             NotificacaoService notificacaoService,
-            EmailService emailService) {
+            EmailService emailService,
+            AuditoriaService auditoriaService) {
         this.exameRepository = exameRepository;
         this.usuarioRepository = usuarioRepository;
+        this.documentoRepository = documentoRepository;
+        this.matrizExameRepository = matrizExameRepository;
         this.arquivoStorageService = arquivoStorageService;
         this.notificacaoService = notificacaoService;
         this.emailService = emailService;
+        this.auditoriaService = auditoriaService;
     }
 
     @Transactional(readOnly = true)
@@ -107,13 +121,37 @@ public class ExameService {
     @Transactional
     public ExameResponse agendar(Long id, AgendarExameRequest req) {
         Exame exame = buscarDoTenant(id);
+        Colaborador colab = exame.getColaborador();
+        if (!colab.isAtivo()) {
+            throw new RegraNegocioException("Não é possível agendar exame para um colaborador desativado.");
+        }
+
+        LocalDate hoje = LocalDate.now();
+        // RF22: PGR e PCMSO vigentes são obrigatórios antes de qualquer agendamento ocupacional
+        validarDocumentosBaseVigentes(exame.getEmpresaId(), hoje);
+
+        // RF25: Bloqueia agendamento caso não haja periodicidade configurada para função + setor
+        boolean temPeriodicidade = matrizExameRepository.findByFuncaoIdAndSetorIdAndTipoExameId(
+                colab.getFuncao().getId(), colab.getSetor().getId(), exame.getTipoExame().getId()).isPresent();
+        if (!temPeriodicidade) {
+            throw new RegraNegocioException(
+                    "Agendamento bloqueado: não há periodicidade configurada na matriz de exames para a combinação Função '"
+                            + colab.getFuncao().getNome() + "' + Setor '" + colab.getSetor().getNome()
+                            + "'. Aguarde a configuração pelo Especialista em SST.");
+        }
+
         Usuario agendador = usuarioRepository.findById(TenantContext.exigirUsuario().getId())
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Usuário não encontrado."));
         exame.agendar(req.dataAgendada(), req.localClinica().trim(),
                 req.observacoes() != null && !req.observacoes().isBlank() ? req.observacoes().trim() : null,
                 agendador);
 
-        Colaborador colab = exame.getColaborador();
+        auditoriaService.registrar("AGENDAR_EXAME", "exames", exame.getId(), exame.getEmpresaId(),
+                Map.of("colaborador", colab.getNome(),
+                        "tipoExame", exame.getTipoExame().getNome(),
+                        "dataAgendada", req.dataAgendada().toString(),
+                        "localClinica", exame.getLocalClinica()));
+
         String titulo = "Exame agendado: " + exame.getTipoExame().getNome() + " - " + colab.getNome();
         String msg = "O exame " + exame.getTipoExame().getNome() + " do colaborador " + colab.getNome()
                 + " foi agendado para " + req.dataAgendada() + " no local/clínica: " + exame.getLocalClinica() + ".";
@@ -124,7 +162,33 @@ public class ExameService {
         if (colab.getEmail() != null && !colab.getEmail().isBlank()) {
             emailService.enfileirar(null, colab.getEmail(), "[Saluris IA] " + titulo, msg, false);
         }
-        return paraResposta(exame, LocalDate.now());
+        return paraResposta(exame, hoje);
+    }
+
+    private void validarDocumentosBaseVigentes(Long empresaId, LocalDate hoje) {
+        List<Documento> docs = documentoRepository.findByEmpresaIdOrderByDataValidadeAsc(empresaId);
+        boolean pgrVigente = possuiDocumentoSiglaVigente(docs, "PGR", hoje);
+        boolean pcmsoVigente = possuiDocumentoSiglaVigente(docs, "PCMSO", hoje);
+        if (!pgrVigente && !pcmsoVigente) {
+            throw new RegraNegocioException(
+                    "Agendamento bloqueado: é obrigatório realizar o upload e manter vigentes os documentos PGR e PCMSO da empresa antes de agendar procedimentos ocupacionais.");
+        }
+        if (!pgrVigente) {
+            throw new RegraNegocioException(
+                    "Agendamento bloqueado: é obrigatório realizar o upload ou atualização do PGR vigente da empresa antes de agendar procedimentos ocupacionais.");
+        }
+        if (!pcmsoVigente) {
+            throw new RegraNegocioException(
+                    "Agendamento bloqueado: é obrigatório realizar o upload ou atualização do PCMSO vigente da empresa antes de agendar procedimentos ocupacionais.");
+        }
+    }
+
+    private static boolean possuiDocumentoSiglaVigente(List<Documento> docs, String sigla, LocalDate hoje) {
+        return docs.stream()
+                .filter(d -> d.getTipoDocumento() != null && sigla.equalsIgnoreCase(d.getTipoDocumento().getSigla()))
+                .max(Comparator.comparing(Documento::getVersao))
+                .map(d -> d.getDataValidade() != null && !d.getDataValidade().isBefore(hoje))
+                .orElse(false);
     }
 
     @Transactional
@@ -146,6 +210,12 @@ public class ExameService {
         exame.setStatusValidade(ValidadeCalculator.classificar(exame.getDataVencimento(), hoje));
         exame.setArquivo(pdf);
         exame.enviarParaAssinatura();
+
+        auditoriaService.registrar("REGISTRAR_RESULTADO_EXAME", "exames", exame.getId(), exame.getEmpresaId(),
+                Map.of("colaborador", exame.getColaborador().getNome(),
+                        "tipoExame", exame.getTipoExame().getNome(),
+                        "dataRealizacao", dataRealizacao.toString(),
+                        "arquivo", pdf.getNome()));
 
         String titulo = "Exame aguardando assinatura: " + exame.getTipoExame().getNome();
         String msg = "O exame " + exame.getTipoExame().getNome() + " do colaborador "

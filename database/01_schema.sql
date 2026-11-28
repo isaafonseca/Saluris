@@ -553,7 +553,7 @@ CREATE TABLE notificacoes (
          'LAUDO_REVISADO_PENDENTE', 'EXAME_PENDENTE_ASSINATURA', 'EXAME_HOMOLOGADO',
          'EXAME_REVISADO_PENDENTE', 'PERIODICIDADE_NAO_CONFIGURADA', 'EXAME_AGENDADO')),
     CONSTRAINT ck_notif_marco CHECK (
-        (tipo = 'PREVENTIVO' AND marco_dias IN (30, 15, 7))
+        (tipo = 'PREVENTIVO' AND marco_dias IN (30, 15, 14, 7))
         OR (tipo = 'URGENCIA' AND marco_dias = 0)
         OR (tipo NOT IN ('PREVENTIVO', 'URGENCIA') AND marco_dias IS NULL)),
     CONSTRAINT ck_notif_um_alvo CHECK (

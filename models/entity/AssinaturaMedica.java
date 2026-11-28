@@ -39,6 +39,13 @@ public class AssinaturaMedica {
     @Column(name = "justificativa_recusa", length = 1000)
     private String justificativaRecusa;
 
+    public static AssinaturaMedica atribuidaA(Usuario medico, Long empresaDoRegistro) {
+        validarMedico(medico, empresaDoRegistro);
+        AssinaturaMedica a = new AssinaturaMedica();
+        a.medico = medico;
+        return a;
+    }
+
     public static AssinaturaMedica assinadaPor(Usuario medico, Long empresaDoRegistro) {
         validarMedico(medico, empresaDoRegistro);
         AssinaturaMedica a = new AssinaturaMedica();

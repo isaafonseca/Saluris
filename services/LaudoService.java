@@ -3,6 +3,7 @@ package br.com.saluris.service;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.springframework.stereotype.Service;
@@ -59,19 +60,22 @@ public class LaudoService {
     private final UsuarioRepository usuarioRepository;
     private final ArquivoStorageService arquivoStorageService;
     private final NotificacaoService notificacaoService;
+    private final AuditoriaService auditoriaService;
 
     public LaudoService(LaudoRepository laudoRepository,
             TipoLaudoRepository tipoLaudoRepository,
             ColaboradorRepository colaboradorRepository,
             UsuarioRepository usuarioRepository,
             ArquivoStorageService arquivoStorageService,
-            NotificacaoService notificacaoService) {
+            NotificacaoService notificacaoService,
+            AuditoriaService auditoriaService) {
         this.laudoRepository = laudoRepository;
         this.tipoLaudoRepository = tipoLaudoRepository;
         this.colaboradorRepository = colaboradorRepository;
         this.usuarioRepository = usuarioRepository;
         this.arquivoStorageService = arquivoStorageService;
         this.notificacaoService = notificacaoService;
+        this.auditoriaService = auditoriaService;
     }
 
     @Transactional(readOnly = true)
@@ -93,6 +97,12 @@ public class LaudoService {
     @Transactional
     public LaudoResponse criar(Long tipoLaudoId, String titulo, String descricao,
             LocalDate dataEmissao, LocalDate dataValidade, Long colaboradorId, MultipartFile arquivo) {
+        return criar(tipoLaudoId, titulo, descricao, dataEmissao, dataValidade, colaboradorId, null, arquivo);
+    }
+
+    @Transactional
+    public LaudoResponse criar(Long tipoLaudoId, String titulo, String descricao,
+            LocalDate dataEmissao, LocalDate dataValidade, Long colaboradorId, Long medicoId, MultipartFile arquivo) {
         if (tipoLaudoId == null) {
             throw new RegraNegocioException("Informe o tipo de laudo.");
         }
@@ -114,6 +124,12 @@ public class LaudoService {
                     .orElseThrow(() -> new RecursoNaoEncontradoException("Colaborador não encontrado na empresa."));
         }
 
+        Usuario medicoResponsavel = null;
+        if (medicoId != null) {
+            medicoResponsavel = usuarioRepository.findByIdAndEmpresaId(medicoId, empresaId)
+                    .orElseThrow(() -> new RecursoNaoEncontradoException("Médico responsável não encontrado na empresa."));
+        }
+
         Usuario autor = usuarioRepository.findById(TenantContext.exigirUsuario().getId())
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Usuário não encontrado."));
 
@@ -130,15 +146,26 @@ public class LaudoService {
         l.setDataValidade(dataValidade);
         l.setArquivo(pdf);
         l.setCriadoPor(autor);
+        if (medicoResponsavel != null) {
+            l.setAssinatura(AssinaturaMedica.atribuidaA(medicoResponsavel, empresaId));
+        }
 
         Laudo salvo = laudoRepository.save(l);
+
+        auditoriaService.registrar("CRIAR_LAUDO", "laudos", salvo.getId(), empresaId,
+                Map.of("titulo", salvo.getTitulo(), "tipoLaudo", tipo.getNome(), "arquivo", pdf.getNome()));
 
         String tituloNotif = "Novo laudo aguardando assinatura: " + salvo.getTitulo();
         String msg = "O laudo técnico '" + salvo.getTitulo() + "' (" + tipo.getNome()
                 + ") foi emitido por " + autor.getNome() + " e aguarda assinatura médica.";
-        notificacaoService.notificarPerfisDaEmpresa(empresaId,
-                Set.of(Perfil.MEDICO_TRABALHO),
-                TipoNotificacao.LAUDO_PENDENTE_ASSINATURA, tituloNotif, msg, null, null, salvo, null);
+        if (medicoResponsavel != null) {
+            notificacaoService.notificarUsuario(medicoResponsavel,
+                    TipoNotificacao.LAUDO_PENDENTE_ASSINATURA, tituloNotif, msg, null, null, salvo, null);
+        } else {
+            notificacaoService.notificarPerfisDaEmpresa(empresaId,
+                    Set.of(Perfil.MEDICO_TRABALHO),
+                    TipoNotificacao.LAUDO_PENDENTE_ASSINATURA, tituloNotif, msg, null, null, salvo, null);
+        }
 
         return paraResposta(salvo);
     }
@@ -149,11 +176,20 @@ public class LaudoService {
         ArquivoPdf pdf = arquivoStorageService.armazenarPdf(arquivo, l.getEmpresaId());
         l.reenviar(pdf);
 
+        auditoriaService.registrar("REENVIAR_LAUDO", "laudos", l.getId(), l.getEmpresaId(),
+                Map.of("titulo", l.getTitulo(), "arquivo", pdf.getNome()));
+
         String tituloNotif = "Laudo revisado e reenviado para assinatura: " + l.getTitulo();
         String msg = "O laudo '" + l.getTitulo() + "' foi corrigido e reenviado para validação médica.";
-        notificacaoService.notificarPerfisDaEmpresa(l.getEmpresaId(),
-                Set.of(Perfil.MEDICO_TRABALHO),
-                TipoNotificacao.LAUDO_PENDENTE_ASSINATURA, tituloNotif, msg, null, null, l, null);
+        Usuario medicoResponsavel = l.getAssinatura() != null ? l.getAssinatura().getMedico() : null;
+        if (medicoResponsavel != null) {
+            notificacaoService.notificarUsuario(medicoResponsavel,
+                    TipoNotificacao.LAUDO_PENDENTE_ASSINATURA, tituloNotif, msg, null, null, l, null);
+        } else {
+            notificacaoService.notificarPerfisDaEmpresa(l.getEmpresaId(),
+                    Set.of(Perfil.MEDICO_TRABALHO),
+                    TipoNotificacao.LAUDO_PENDENTE_ASSINATURA, tituloNotif, msg, null, null, l, null);
+        }
 
         return paraResposta(l);
     }

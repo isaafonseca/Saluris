@@ -123,6 +123,7 @@ public class AgenteIaService {
     private final IaMensagemRepository mensagemRepository;
     private final NrTrechoRepository nrTrechoRepository;
     private final UsuarioRepository usuarioRepository;
+    private final AuditoriaService auditoriaService;
     private final SalurisProperties props;
     private final ObjectMapper objectMapper;
     private final RestClient restClient;
@@ -131,12 +132,14 @@ public class AgenteIaService {
             IaMensagemRepository mensagemRepository,
             NrTrechoRepository nrTrechoRepository,
             UsuarioRepository usuarioRepository,
+            AuditoriaService auditoriaService,
             SalurisProperties props,
             ObjectMapper objectMapper) {
         this.conversaRepository = conversaRepository;
         this.mensagemRepository = mensagemRepository;
         this.nrTrechoRepository = nrTrechoRepository;
         this.usuarioRepository = usuarioRepository;
+        this.auditoriaService = auditoriaService;
         this.props = props;
         this.objectMapper = objectMapper;
         String baseUrl = props.ia() != null && props.ia().baseUrl() != null
@@ -175,7 +178,11 @@ public class AgenteIaService {
         Long usuarioId = TenantContext.exigirUsuario().getId();
         IaConversa c = conversaRepository.findByIdAndUsuarioId(conversaId, usuarioId)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Conversa não encontrada."));
+        String titulo = c.getTitulo() != null ? c.getTitulo() : "";
+        Long empresaId = c.getEmpresaId();
         conversaRepository.delete(c);
+        auditoriaService.registrar("EXCLUIR_CONVERSA_IA", "ia_conversas", conversaId, empresaId,
+                Map.of("titulo", titulo));
     }
 
     @Transactional

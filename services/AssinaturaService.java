@@ -17,6 +17,7 @@ import br.com.saluris.domain.enums.StatusFluxoExame;
 import br.com.saluris.domain.enums.StatusLaudo;
 import br.com.saluris.domain.enums.TipoNotificacao;
 import br.com.saluris.exception.RecursoNaoEncontradoException;
+import br.com.saluris.exception.RegraNegocioException;
 import br.com.saluris.repository.ExameRepository;
 import br.com.saluris.repository.LaudoRepository;
 import br.com.saluris.repository.MatrizExameRepository;
@@ -68,10 +69,14 @@ public class AssinaturaService {
     @Transactional(readOnly = true)
     public FilaAssinaturasResponse listarPendentes() {
         Long empresaId = TenantContext.resolverEmpresaId(null);
+        Long medicoId = TenantContext.exigirUsuario().getId();
         LocalDate hoje = LocalDate.now();
         List<LaudoService.LaudoResponse> laudos = laudoRepository
                 .findByEmpresaIdAndStatusOrderByCriadoEmDesc(empresaId, StatusLaudo.AGUARDANDO_ASSINATURA)
                 .stream()
+                .filter(l -> l.getAssinatura() == null
+                        || l.getAssinatura().getMedico() == null
+                        || medicoId.equals(l.getAssinatura().getMedico().getId()))
                 .map(LaudoService::paraResposta)
                 .toList();
         List<ExameService.ExameResponse> exames = exameRepository
@@ -87,6 +92,7 @@ public class AssinaturaService {
         Usuario medico = medicoLogado();
         Laudo laudo = laudoRepository.findByIdAndEmpresaId(id, medico.getEmpresaId())
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Laudo não encontrado."));
+        exigirMedicoResponsavelSeAtribuido(laudo, medico);
         laudo.homologar(medico);
 
         auditoriaService.registrar("ASSINAR_LAUDO", "laudos", laudo.getId(), laudo.getEmpresaId(),
@@ -106,6 +112,7 @@ public class AssinaturaService {
         Usuario medico = medicoLogado();
         Laudo laudo = laudoRepository.findByIdAndEmpresaId(id, medico.getEmpresaId())
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Laudo não encontrado."));
+        exigirMedicoResponsavelSeAtribuido(laudo, medico);
         laudo.recusar(medico, req.justificativa());
 
         auditoriaService.registrar("RECUSAR_LAUDO", "laudos", laudo.getId(), laudo.getEmpresaId(),
@@ -196,6 +203,14 @@ public class AssinaturaService {
         proximo.setStatusValidade(ValidadeCalculator.classificar(proximoVencimento, hoje));
         proximo.setStatusFluxo(StatusFluxoExame.PENDENTE);
         exameRepository.save(proximo);
+    }
+
+    private static void exigirMedicoResponsavelSeAtribuido(Laudo laudo, Usuario medicoLogado) {
+        if (laudo.getAssinatura() != null && laudo.getAssinatura().getMedico() != null
+                && !laudo.getAssinatura().getMedico().getId().equals(medicoLogado.getId())) {
+            throw new RegraNegocioException(
+                    "Este laudo está direcionado exclusivamente ao Médico do Trabalho responsável indicado no cadastro.");
+        }
     }
 
     private Usuario medicoLogado() {

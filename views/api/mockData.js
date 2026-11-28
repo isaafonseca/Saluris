@@ -1502,7 +1502,45 @@ export function handleDemoRequest(method, path, body, params = {}) {
     const id = Number(path.split('/')[2]);
     const idx = DEMO_STATE.empresas.findIndex((e) => e.id === id);
     if (idx >= 0) {
-      DEMO_STATE.empresas[idx] = { ...DEMO_STATE.empresas[idx], ...body };
+      const anterior = DEMO_STATE.empresas[idx];
+      const adminAtual = DEMO_STATE.usuarios.find(
+        (u) => u.empresaId === id && u.perfil === 'ADMIN_EMPRESA'
+      );
+      const novoEmail = body?.adminEmail?.trim().toLowerCase() || '';
+      const emailAlterado = adminAtual && novoEmail && novoEmail !== adminAtual.email.toLowerCase();
+      let tempPass = null;
+      if (adminAtual) {
+        if (novoEmail) adminAtual.email = novoEmail;
+        if (body?.adminNome?.trim()) adminAtual.nome = body.adminNome.trim();
+        if (typeof body?.adminAtivo === 'boolean') adminAtual.ativo = body.adminAtivo;
+        if (emailAlterado || body?.redefinirSenhaAdmin) {
+          adminAtual.deveTrocarSenha = true;
+          tempPass = 'Saluris@Emp2026';
+        }
+      } else if (novoEmail) {
+        tempPass = 'Saluris@Emp2026';
+        DEMO_STATE.usuarios.unshift({
+          id: Date.now() + 1,
+          nome: body?.adminNome?.trim() || 'Conta Principal da Empresa',
+          email: novoEmail,
+          perfil: 'ADMIN_EMPRESA',
+          empresaId: id,
+          empresaNome: body?.razaoSocial || anterior.razaoSocial,
+          crm: null,
+          crmUf: null,
+          ativo: body?.adminAtivo !== false,
+          deveTrocarSenha: true,
+          ultimoAcesso: null,
+        });
+      }
+      DEMO_STATE.empresas[idx] = {
+        ...anterior,
+        ...body,
+        adminEmail: novoEmail || anterior.adminEmail,
+        adminNome: body?.adminNome?.trim() || anterior.adminNome,
+        adminAtivo: typeof body?.adminAtivo === 'boolean' ? body.adminAtivo : anterior.adminAtivo ?? true,
+        adminSenhaTemporaria: tempPass,
+      };
       return DEMO_STATE.empresas[idx];
     }
   }
@@ -1753,6 +1791,27 @@ export function handleDemoRequest(method, path, body, params = {}) {
     const id = Number(path.split('/')[2]);
     const ex = DEMO_STATE.exames.find((x) => x.id === id);
     if (ex) {
+      const colab = DEMO_STATE.colaboradores.find((c) => c.id === ex.colaboradorId);
+      if (colab && !colab.ativo) {
+        const err = new Error('Não é possível agendar exame para um colaborador desativado.');
+        err.detail = err.message;
+        throw err;
+      }
+      const empId = colab?.empresaId || 1;
+      const docsEmp = DEMO_STATE.documentos.filter((d) => (d.empresaId || 1) === empId && d.vigente);
+      const hojeStr = addDays(0);
+      const pgrOk = docsEmp.some((d) => (d.tipoDocumentoSigla || '').toUpperCase() === 'PGR' && d.dataValidade >= hojeStr);
+      const pcmsoOk = docsEmp.some((d) => (d.tipoDocumentoSigla || '').toUpperCase() === 'PCMSO' && d.dataValidade >= hojeStr);
+      if (!pgrOk || !pcmsoOk) {
+        const err = new Error('Agendamento bloqueado: é obrigatório possuir PGR e PCMSO vigentes cadastrados para a empresa antes de agendar procedimentos ocupacionais.');
+        err.detail = err.message;
+        throw err;
+      }
+      if (!body.dataAgendada || body.dataAgendada <= hojeStr) {
+        const err = new Error('A data de agendamento deve ser futura.');
+        err.detail = err.message;
+        throw err;
+      }
       ex.dataAgendada = body.dataAgendada;
       ex.localClinica = body.localClinica;
       ex.observacoes = body.observacoes;

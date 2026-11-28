@@ -45,6 +45,8 @@ export function EmpresasPage() {
     telefone: '',
     adminEmail: '',
     adminNome: '',
+    adminAtivo: true,
+    redefinirSenhaAdmin: false,
   });
   const [fieldErrors, setFieldErrors] = useState({});
   const [errorMsg, setErrorMsg] = useState('');
@@ -81,6 +83,8 @@ export function EmpresasPage() {
       telefone: '',
       adminEmail: '',
       adminNome: '',
+      adminAtivo: true,
+      redefinirSenhaAdmin: false,
     });
     setFieldErrors({});
     setErrorMsg('');
@@ -100,6 +104,8 @@ export function EmpresasPage() {
       telefone: formatPhone(emp.telefone || ''),
       adminEmail: emp.adminEmail || '',
       adminNome: emp.adminNome || '',
+      adminAtivo: emp.adminAtivo !== false,
+      redefinirSenhaAdmin: false,
     });
     setFieldErrors({});
     setErrorMsg('');
@@ -123,7 +129,7 @@ export function EmpresasPage() {
     if (!isValidCNPJ(form.cnpj)) {
       errs.cnpj = 'Informe um CNPJ válido com 14 dígitos.';
     }
-    if (!editing && !form.adminEmail.trim()) {
+    if ((!editing || editing.adminEmail || form.adminNome.trim()) && !form.adminEmail.trim()) {
       errs.adminEmail = 'Informe o e-mail da Conta Principal da Empresa.';
     }
     if (Object.keys(errs).length > 0) {
@@ -142,28 +148,32 @@ export function EmpresasPage() {
         contatoNome: form.contatoNome.trim() || null,
         emailContato: form.emailContato.trim(),
         telefone: form.telefone.trim() || null,
+        adminEmail: form.adminEmail.trim() || null,
+        adminNome: form.adminNome.trim() || null,
+        adminAtivo: form.adminAtivo,
+        redefinirSenhaAdmin: form.redefinirSenhaAdmin,
       };
 
-      if (!editing) {
-        payload.adminEmail = form.adminEmail.trim();
-        payload.adminNome = form.adminNome.trim() || null;
-      }
+      const res = editing
+        ? await api.put(`/empresas/${editing.id}`, payload)
+        : await api.post('/empresas', payload);
 
-      if (editing) {
-        await api.put(`/empresas/${editing.id}`, payload);
-        toast.success('Empresa atualizada com sucesso.');
-      } else {
-        const res = await api.post('/empresas', payload);
-        toast.success('Empresa cadastrada e Conta Principal vinculada com sucesso.');
-        if (res?.adminSenhaTemporaria) {
-          setCreatedAdminInfo({
-            empresa: res.nomeFantasia || res.razaoSocial || payload.razaoSocial,
-            nome: res.adminNome || form.adminNome.trim() || 'Administrador da Empresa',
-            email: res.adminEmail || form.adminEmail.trim(),
-            senhaTemporaria: res.adminSenhaTemporaria,
-          });
-          setCopied(false);
-        }
+      toast.success(
+        editing
+          ? 'Empresa e Conta Principal atualizadas com sucesso.'
+          : 'Empresa cadastrada e Conta Principal vinculada com sucesso.'
+      );
+      if (res?.adminSenhaTemporaria) {
+        setCreatedAdminInfo({
+          acao: editing
+            ? 'Conta Principal da Empresa Atualizada'
+            : 'Conta Principal da Empresa Criada',
+          empresa: res.nomeFantasia || res.razaoSocial || payload.razaoSocial,
+          nome: res.adminNome || form.adminNome.trim() || 'Administrador da Empresa',
+          email: res.adminEmail || form.adminEmail.trim(),
+          senhaTemporaria: res.adminSenhaTemporaria,
+        });
+        setCopied(false);
       }
       setModalOpen(false);
       loadList();
@@ -229,9 +239,14 @@ export function EmpresasPage() {
           <div>
             <div style={{ fontWeight: 500 }}>{e.adminNome || 'Conta Principal da Empresa'}</div>
             <div className="text-xs text-muted">{e.adminEmail}</div>
+            {e.adminAtivo === false && (
+              <div style={{ marginTop: 4 }}>
+                <Badge variant="danger">Conta Principal inativa</Badge>
+              </div>
+            )}
           </div>
         ) : (
-          <span className="badge badge-warning">Sem vínculo</span>
+          <Badge variant="warning">Sem vínculo</Badge>
         ),
     },
     {
@@ -290,7 +305,7 @@ export function EmpresasPage() {
           <div className="temp-password-content">
             <div className="temp-password-header">
               <KeyRound size={20} />
-              <strong>Conta Principal da Empresa — Credencial Temporária Gerada</strong>
+              <strong>{createdAdminInfo.acao || 'Conta Principal da Empresa'} — Credencial Temporária</strong>
             </div>
             <p>
               Empresa: <strong>{createdAdminInfo.empresa}</strong> ({createdAdminInfo.nome} &mdash;{' '}
@@ -462,60 +477,76 @@ export function EmpresasPage() {
               <span>Conta Principal da Empresa (Administrador Vinculado)</span>
             </div>
 
-            {editing ? (
-              <div className="alert alert-info" style={{ marginBottom: 0 }}>
-                <Info size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-                <div>
-                  <strong>E-mail vinculado:</strong>{' '}
-                  {form.adminEmail ? (
-                    <>
-                      <code>{form.adminEmail}</code>
-                      {form.adminNome ? ` (${form.adminNome})` : ''}
-                    </>
-                  ) : (
-                    'Nenhum e-mail vinculado'
-                  )}
-                  <div className="text-xs" style={{ marginTop: 4 }}>
-                    Somente esta Conta Principal cria e gerencia os usuários internos da empresa (RH, Médico do Trabalho e Especialista SST).
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <>
-                <p className="text-xs text-muted" style={{ marginBottom: '0.75rem' }}>
-                  Ao cadastrar a empresa, será criada automaticamente a Conta Principal (perfil Conta Principal da Empresa) vinculada a este e-mail. Somente ela poderá criar os usuários de RH, Médico do Trabalho e Especialista SST da empresa.
-                </p>
-                <div className="form-row">
-                  <FormField
-                    label="E-mail da Conta Principal"
-                    required
-                    error={fieldErrors.adminEmail}
-                    hint="Receberá a senha temporária de acesso principal da empresa."
-                  >
-                    <input
-                      type="email"
-                      className="form-control"
-                      placeholder="admin@empresa.com.br"
-                      value={form.adminEmail}
-                      onChange={(e) => setForm({ ...form, adminEmail: e.target.value })}
-                      required
-                    />
-                  </FormField>
+            <p className="text-xs text-muted" style={{ marginBottom: '0.75rem' }}>
+              {editing
+                ? 'Você pode editar o e-mail e o nome da Conta Principal vinculada a esta empresa, controlar se ela está ativa ou gerar uma nova senha temporária. Se o e-mail for alterado (ou vinculado agora), uma nova senha temporária será gerada automaticamente.'
+                : 'Ao cadastrar a empresa, será criada automaticamente a Conta Principal (perfil Conta Principal da Empresa) vinculada a este e-mail. Somente ela poderá criar os usuários de RH, Médico do Trabalho e Especialista SST da empresa.'}
+            </p>
 
-                  <FormField
-                    label="Nome do Responsável (Conta Principal)"
-                    error={fieldErrors.adminNome}
-                  >
-                    <input
-                      type="text"
-                      className="form-control"
-                      placeholder="Ex: Maria Oliveira"
-                      value={form.adminNome}
-                      onChange={(e) => setForm({ ...form, adminNome: e.target.value })}
-                    />
-                  </FormField>
-                </div>
-              </>
+            <div className="form-row">
+              <FormField
+                label="E-mail da Conta Principal"
+                required={!editing || !!editing?.adminEmail}
+                error={fieldErrors.adminEmail}
+                hint={
+                  editing
+                    ? 'Alterar o e-mail gera automaticamente nova senha temporária para o novo endereço.'
+                    : 'Receberá a senha temporária de acesso principal da empresa.'
+                }
+              >
+                <input
+                  type="email"
+                  className="form-control"
+                  placeholder="admin@empresa.com.br"
+                  value={form.adminEmail}
+                  onChange={(e) => setForm({ ...form, adminEmail: e.target.value })}
+                  required={!editing || !!editing?.adminEmail}
+                />
+              </FormField>
+
+              <FormField
+                label="Nome do Responsável (Conta Principal)"
+                error={fieldErrors.adminNome}
+              >
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="Ex: Maria Oliveira"
+                  value={form.adminNome}
+                  onChange={(e) => setForm({ ...form, adminNome: e.target.value })}
+                />
+              </FormField>
+            </div>
+
+            {editing && form.adminEmail.trim() && (
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.5rem',
+                  marginTop: '0.75rem',
+                  padding: '0.75rem',
+                  borderRadius: 8,
+                  backgroundColor: 'var(--bg-muted, #f8fafc)',
+                }}
+              >
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={form.adminAtivo}
+                    onChange={(e) => setForm({ ...form, adminAtivo: e.target.checked })}
+                  />
+                  <span>Conta Principal ativa (permitir acesso ao sistema)</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={form.redefinirSenhaAdmin}
+                    onChange={(e) => setForm({ ...form, redefinirSenhaAdmin: e.target.checked })}
+                  />
+                  <span>Gerar nova senha temporária e enviar por e-mail ao salvar</span>
+                </label>
+              </div>
             )}
           </div>
         </form>
