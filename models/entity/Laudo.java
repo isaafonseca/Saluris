@@ -4,6 +4,7 @@ import java.time.LocalDate;
 
 import org.hibernate.annotations.Filter;
 
+import br.com.saluris.domain.enums.Perfil;
 import br.com.saluris.domain.enums.StatusLaudo;
 import br.com.saluris.exception.RegraNegocioException;
 import br.com.saluris.tenant.TenantFilter;
@@ -50,6 +51,9 @@ public class Laudo extends TenantAuditableEntity {
     @Column(name = "descricao", length = 1000)
     private String descricao;
 
+    @Column(name = "sigilo_medico", nullable = false)
+    private boolean sigiloMedico = false;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 25)
     private StatusLaudo status = StatusLaudo.AGUARDANDO_ASSINATURA;
@@ -91,7 +95,12 @@ public class Laudo extends TenantAuditableEntity {
         }
         Usuario medicoResponsavel = this.assinatura != null ? this.assinatura.getMedico() : null;
         this.arquivo = novoArquivo;
-        this.assinatura = medicoResponsavel != null
+        boolean medicoValido = medicoResponsavel != null
+                && medicoResponsavel.isAtivo()
+                && medicoResponsavel.getPerfil() == Perfil.MEDICO_TRABALHO
+                && medicoResponsavel.getCrm() != null
+                && medicoResponsavel.getCrmUf() != null;
+        this.assinatura = medicoValido
                 ? AssinaturaMedica.atribuidaA(medicoResponsavel, getEmpresaId())
                 : null;
         this.status = StatusLaudo.AGUARDANDO_ASSINATURA;

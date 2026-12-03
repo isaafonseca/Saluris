@@ -107,9 +107,13 @@ public class MonitoramentoService {
                         String msgInc = "O exame '" + ex.getTipoExame().getNome() + "' do colaborador " + colab.getNome()
                                 + " está sem periodicidade configurada na matriz para a combinação Função '"
                                 + colab.getFuncao().getNome() + "' + Setor '" + colab.getSetor().getNome() + "'.";
-                        notificacaoService.notificarPerfisDaEmpresa(ex.getEmpresaId(),
-                                Set.of(Perfil.ESPECIALISTA_SST),
-                                TipoNotificacao.PERIODICIDADE_NAO_CONFIGURADA, tituloInc, msgInc, ex, null, null, colab);
+                        List<Usuario> especialistas = usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
+                                ex.getEmpresaId(), Set.of(Perfil.ESPECIALISTA_SST));
+                        for (Usuario esp : especialistas) {
+                            if (notificacaoService.registrarAlertaInconsistenciaExame(esp, ex, hoje, tituloInc, msgInc)) {
+                                notificacoesCriadas++;
+                            }
+                        }
                     }
                     continue;
                 }
@@ -200,8 +204,17 @@ public class MonitoramentoService {
                             : "O documento " + sigla + " (" + d.getTitulo() + ", v" + d.getVersao()
                                     + ") vencerá em " + d.getDataValidade() + " (faltam " + marco + " dias).";
 
-                    List<Usuario> responsaveis = usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
-                            d.getEmpresaId(), Set.of(Perfil.RH_EMPRESA, Perfil.ESPECIALISTA_SST));
+                    List<Usuario> responsaveis;
+                    if (d.isSigiloMedico()) {
+                        Usuario medico = d.getMedicoResponsavel();
+                        responsaveis = (medico != null && medico.isAtivo())
+                                ? List.of(medico)
+                                : usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
+                                        d.getEmpresaId(), Set.of(Perfil.MEDICO_TRABALHO));
+                    } else {
+                        responsaveis = usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
+                                d.getEmpresaId(), Set.of(Perfil.RH_EMPRESA, Perfil.ESPECIALISTA_SST));
+                    }
                     for (Usuario u : responsaveis) {
                         if (notificacaoService.registrarAlertaDocumento(u, d, marco, hoje, titulo, msg)) {
                             notificacoesCriadas++;

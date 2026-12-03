@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -25,6 +26,7 @@ import br.com.saluris.repository.ColaboradorRepository;
 import br.com.saluris.repository.LaudoRepository;
 import br.com.saluris.repository.TipoLaudoRepository;
 import br.com.saluris.repository.UsuarioRepository;
+import br.com.saluris.security.UsuarioPrincipal;
 import br.com.saluris.tenant.TenantContext;
 
 /**
@@ -51,7 +53,18 @@ public class LaudoService {
             String crmUfAssinatura,
             OffsetDateTime assinadoEm,
             String justificativaRecusa,
-            OffsetDateTime criadoEm) {
+            OffsetDateTime criadoEm,
+            boolean sigiloMedico) {
+
+        public LaudoResponse(Long id, Long tipoLaudoId, String tipoLaudoNome, String titulo, String descricao,
+                StatusLaudo status, LocalDate dataEmissao, LocalDate dataValidade, Long colaboradorId,
+                String colaboradorNome, String arquivoNome, String criadoPorNome, String medicoNome,
+                String crmAssinatura, String crmUfAssinatura, OffsetDateTime assinadoEm,
+                String justificativaRecusa, OffsetDateTime criadoEm) {
+            this(id, tipoLaudoId, tipoLaudoNome, titulo, descricao, status, dataEmissao, dataValidade,
+                    colaboradorId, colaboradorNome, arquivoNome, criadoPorNome, medicoNome,
+                    crmAssinatura, crmUfAssinatura, assinadoEm, justificativaRecusa, criadoEm, false);
+        }
     }
 
     private final LaudoRepository laudoRepository;
@@ -91,7 +104,11 @@ public class LaudoService {
                     .filter(l -> status == null || l.getStatus() == status)
                     .toList();
         }
-        return lista.stream().map(LaudoService::paraResposta).toList();
+        UsuarioPrincipal atual = TenantContext.usuarioAtual().orElse(null);
+        return lista.stream()
+                .filter(l -> atual == null || podeAcessarLaudo(l, atual))
+                .map(LaudoService::paraResposta)
+                .toList();
     }
 
     @Transactional
@@ -124,6 +141,12 @@ public class LaudoService {
                     .orElseThrow(() -> new RecursoNaoEncontradoException("Colaborador não encontrado na empresa."));
         }
 
+        boolean sigilo = tipo.isSigiloMedico();
+        if (colab != null && medicoId != null && !sigilo) {
+            throw new RegraNegocioException(
+                    "Para direcionar laudo vinculado ao colaborador a um médico responsável, o tipo de laudo deve possuir a definição de sigilo médico habilitada (RNF14).");
+        }
+
         Usuario medicoResponsavel = null;
         if (medicoId != null) {
             medicoResponsavel = usuarioRepository.findByIdAndEmpresaId(medicoId, empresaId)
@@ -141,6 +164,7 @@ public class LaudoService {
         l.setColaborador(colab);
         l.setTitulo(titulo.trim());
         l.setDescricao(descricao != null && !descricao.isBlank() ? descricao.trim() : null);
+        l.setSigiloMedico(sigilo);
         l.setStatus(StatusLaudo.AGUARDANDO_ASSINATURA);
         l.setDataEmissao(emissao);
         l.setDataValidade(dataValidade);
@@ -194,10 +218,54 @@ public class LaudoService {
         return paraResposta(l);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public ArquivoStorageService.PdfCarregado baixarArquivo(Long id) {
         Laudo l = buscarDoTenant(id);
-        return arquivoStorageService.carregarPdf(l.getArquivo());
+        UsuarioPrincipal atual = TenantContext.exigirUsuario();
+        if (!podeAcessarLaudo(l, atual)) {
+            throw new AccessDeniedException(
+                    "Acesso negado: laudo protegido por sigilo médico ou fora da sua responsabilidade.");
+        }
+        ArquivoStorageService.PdfCarregado pdf = arquivoStorageService.carregarPdf(l.getArquivo());
+        auditoriaService.registrar("EXPORTAR_LAUDO", "laudos", l.getId(), l.getEmpresaId(),
+                Map.of("titulo", l.getTitulo(), "arquivo", l.getArquivo().getNome()));
+        return pdf;
+    }
+
+    @Transactional
+    public void excluir(Long id) {
+        Laudo l = buscarDoTenant(id);
+        UsuarioPrincipal atual = TenantContext.exigirUsuario();
+        boolean ehMedicoResponsavel = l.isSigiloMedico()
+                && l.getAssinatura() != null
+                && l.getAssinatura().getMedico() != null
+                && l.getAssinatura().getMedico().getId().equals(atual.getId());
+        if (!ehMedicoResponsavel) {
+            throw new AccessDeniedException(
+                    "Somente o Médico do Trabalho responsável pode excluir laudos protegidos por sigilo médico.");
+        }
+        ArquivoPdf arquivo = l.getArquivo();
+        laudoRepository.delete(l);
+        laudoRepository.flush();
+        arquivoStorageService.removerArquivoSeExistir(arquivo);
+        auditoriaService.registrar("EXCLUIR_LAUDO", "laudos", id, l.getEmpresaId(),
+                Map.of("titulo", l.getTitulo(), "sigiloMedico", true));
+    }
+
+    public static boolean podeAcessarLaudo(Laudo l, UsuarioPrincipal atual) {
+        if (atual == null) {
+            return false;
+        }
+        Perfil perfil = atual.getPerfil();
+        if (perfil == Perfil.MEDICO_TRABALHO) {
+            return l.getAssinatura() == null
+                    || l.getAssinatura().getMedico() == null
+                    || l.getAssinatura().getMedico().getId().equals(atual.getId());
+        }
+        if (perfil == Perfil.RH_EMPRESA || perfil == Perfil.ESPECIALISTA_SST || perfil == Perfil.ADMIN_EMPRESA) {
+            return !l.isSigiloMedico();
+        }
+        return false;
     }
 
     public Laudo buscarDoTenant(Long id) {
@@ -231,6 +299,7 @@ public class LaudoService {
                 a != null ? a.getCrmUfAssinatura() : null,
                 a != null ? a.getAssinadoEm() : null,
                 a != null ? a.getJustificativaRecusa() : null,
-                l.getCriadoEm());
+                l.getCriadoEm(),
+                l.isSigiloMedico());
     }
 }

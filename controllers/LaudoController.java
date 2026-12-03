@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -35,7 +36,7 @@ public class LaudoController {
     }
 
     @GetMapping
-    @PreAuthorize(Perfis.OPERACIONAL)
+    @PreAuthorize(Perfis.EMPRESA_USUARIOS)
     public List<LaudoService.LaudoResponse> listar(
             @RequestParam(required = false) Long empresaId,
             @RequestParam(required = false) StatusLaudo status) {
@@ -65,7 +66,7 @@ public class LaudoController {
     }
 
     @GetMapping("/{id}/arquivo")
-    @PreAuthorize(Perfis.OPERACIONAL)
+    @PreAuthorize(Perfis.EMPRESA_USUARIOS)
     public ResponseEntity<byte[]> baixarArquivo(@PathVariable Long id) {
         ArquivoStorageService.PdfCarregado pdf = laudoService.baixarArquivo(id);
         return ResponseEntity.ok()
@@ -73,5 +74,12 @@ public class LaudoController {
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         ContentDisposition.inline().filename(pdf.nomeOriginal()).build().toString())
                 .body(pdf.bytes());
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize(Perfis.MEDICO)
+    public void excluir(@PathVariable Long id) {
+        laudoService.excluir(id);
     }
 }

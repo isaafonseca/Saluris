@@ -1,6 +1,5 @@
 package br.com.saluris.repository;
 
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -26,7 +25,7 @@ public interface ColaboradorRepository extends JpaRepository<Colaborador, Long> 
             SELECT c FROM Colaborador c
             WHERE (:empresaId IS NULL OR c.empresaId = :empresaId)
               AND (LOWER(c.nome) LIKE LOWER(CONCAT('%', :busca, '%'))
-                   OR c.cpf LIKE CONCAT('%', :buscaDigitos, '%'))
+                   OR (:buscaDigitos IS NOT NULL AND :buscaDigitos <> '' AND c.cpf LIKE CONCAT('%', :buscaDigitos, '%')))
             """)
     Page<Colaborador> buscarPorEmpresa(@Param("empresaId") Long empresaId,
             @Param("busca") String busca,

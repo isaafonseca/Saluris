@@ -28,6 +28,12 @@ public class TipoDocumento extends AuditableEntity {
     @Column(name = "periodicidade_padrao_meses", nullable = false)
     private Integer periodicidadePadraoMeses;
 
+    @Column(name = "perfil_responsavel", length = 30)
+    private String perfilResponsavel;
+
+    @Column(name = "sigilo_medico", nullable = false)
+    private boolean sigiloMedico = false;
+
     @Column(name = "ativo", nullable = false)
     private boolean ativo = true;
 }

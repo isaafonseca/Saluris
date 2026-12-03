@@ -43,7 +43,7 @@ public class EnvioEmail extends AuditableEntity {
     private boolean sensivel = false;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "status", nullable = false, length = 15)
+    @Column(name = "status", nullable = false, length = 25)
     private StatusEnvioEmail status = StatusEnvioEmail.PENDENTE;
 
     @Column(name = "tentativas", nullable = false)

@@ -19,7 +19,7 @@ import jakarta.validation.Valid;
 
 @RestController
 @RequestMapping("/api/ia")
-@PreAuthorize(Perfis.ESPECIALISTA_OU_RH)
+@PreAuthorize(Perfis.EMPRESA_USUARIOS)
 public class AgenteIaController {
 
     private final AgenteIaService agenteIaService;

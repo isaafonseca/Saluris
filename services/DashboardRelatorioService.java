@@ -245,6 +245,7 @@ public class DashboardRelatorioService {
                 ? laudoRepository.findByEmpresaIdOrderByCriadoEmDesc(empresaId)
                 : laudoRepository.findAll();
         return base.stream()
+                .filter(l -> !l.isSigiloMedico())
                 .filter(l -> colaboradorId == null
                         || (l.getColaborador() != null && l.getColaborador().getId().equals(colaboradorId)))
                 .filter(l -> tipoExameId == null
@@ -271,9 +272,10 @@ public class DashboardRelatorioService {
         List<Documento> todos = empresaId != null
                 ? documentoRepository.findByEmpresaIdOrderByDataValidadeAsc(empresaId)
                 : documentoRepository.findAll();
-        Map<Long, Integer> maiorVersao = DocumentoService.calcularMaiorVersaoPorTipo(todos);
+        Map<String, Integer> maiorVersao = DocumentoService.calcularMaiorVersaoPorEmpresaETipo(todos);
         return todos.stream()
-                .filter(d -> d.getVersao().equals(maiorVersao.get(d.getTipoDocumento().getId())))
+                .filter(d -> !d.isSigiloMedico())
+                .filter(d -> d.getVersao().equals(maiorVersao.get(DocumentoService.chaveEmpresaTipo(d))))
                 .filter(d -> dataInicio == null || !d.getDataValidade().isBefore(dataInicio))
                 .filter(d -> dataFim == null || !d.getDataValidade().isAfter(dataFim))
                 .filter(d -> statusValidade == null
@@ -316,7 +318,14 @@ public class DashboardRelatorioService {
         if (s == null) {
             return "";
         }
-        return s.replace(";", ",").replace("\r", " ").replace("\n", " ");
+        String limpo = s.replace(";", ",").replace("\r", " ").replace("\n", " ");
+        if (!limpo.isEmpty()) {
+            char primeiro = limpo.charAt(0);
+            if (primeiro == '=' || primeiro == '+' || primeiro == '-' || primeiro == '@') {
+                return "'" + limpo;
+            }
+        }
+        return limpo;
     }
 
     private static byte[] gerarPdf(Empresa empresa, List<Exame> exames,

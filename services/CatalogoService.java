@@ -29,30 +29,50 @@ public class CatalogoService {
     public record TipoExameForm(
             @NotBlank(message = "Informe o nome do exame") @Size(max = 120) String nome,
             @Size(max = 500) String descricao,
-            @Size(max = 1000) String observacoesTecnicas) {
+            @Size(max = 1000) String observacoesTecnicas,
+            @Size(max = 30) String perfilResponsavel) {
+
+        public TipoExameForm(String nome, String descricao, String observacoesTecnicas) {
+            this(nome, descricao, observacoesTecnicas, null);
+        }
     }
 
-    public record TipoExameResponse(Long id, String nome, String descricao, String observacoesTecnicas, boolean ativo) {
+    public record TipoExameResponse(Long id, String nome, String descricao, String observacoesTecnicas,
+            boolean ativo, String perfilResponsavel) {
     }
 
     public record TipoDocumentoForm(
             @NotBlank(message = "Informe a sigla") @Size(max = 20) String sigla,
             @NotBlank(message = "Informe o nome do tipo de documento") @Size(max = 150) String nome,
             @Size(max = 500) String descricao,
-            @NotNull(message = "Informe a periodicidade padrão (12 ou 24 meses)") Integer periodicidadePadraoMeses) {
+            @NotNull(message = "Informe a periodicidade padrão (12 ou 24 meses)") Integer periodicidadePadraoMeses,
+            @Size(max = 30) String perfilResponsavel,
+            Boolean sigiloMedico) {
+
+        public TipoDocumentoForm(String sigla, String nome, String descricao, Integer periodicidadePadraoMeses) {
+            this(sigla, nome, descricao, periodicidadePadraoMeses, null, null);
+        }
     }
 
     public record TipoDocumentoResponse(
-            Long id, String sigla, String nome, String descricao, Integer periodicidadePadraoMeses, boolean ativo) {
+            Long id, String sigla, String nome, String descricao, Integer periodicidadePadraoMeses,
+            boolean ativo, String perfilResponsavel, boolean sigiloMedico) {
     }
 
     public record TipoLaudoForm(
             @NotBlank(message = "Informe o nome do tipo de laudo") @Size(max = 150) String nome,
             @Size(max = 500) String descricao,
-            @Size(max = 1000) String observacoes) {
+            @Size(max = 1000) String observacoes,
+            @Size(max = 30) String perfilResponsavel,
+            Boolean sigiloMedico) {
+
+        public TipoLaudoForm(String nome, String descricao, String observacoes) {
+            this(nome, descricao, observacoes, null, null);
+        }
     }
 
-    public record TipoLaudoResponse(Long id, String nome, String descricao, String observacoes, boolean ativo) {
+    public record TipoLaudoResponse(Long id, String nome, String descricao, String observacoes,
+            boolean ativo, String perfilResponsavel, boolean sigiloMedico) {
     }
 
     private final TipoExameRepository tipoExameRepository;
@@ -90,9 +110,10 @@ public class CatalogoService {
         t.setNome(nome);
         t.setDescricao(limpar(form.descricao()));
         t.setObservacoesTecnicas(limpar(form.observacoesTecnicas()));
+        t.setPerfilResponsavel(limparPerfil(form.perfilResponsavel()));
         TipoExame salvo = tipoExameRepository.save(t);
         auditoriaService.registrar("CRIAR_TIPO_EXAME", "tipos_exame", salvo.getId(), null,
-                Map.of("nome", salvo.getNome()));
+                detalhesComResponsavel("nome", salvo.getNome(), salvo.getPerfilResponsavel(), null));
         return paraResposta(salvo);
     }
 
@@ -107,8 +128,11 @@ public class CatalogoService {
         t.setNome(nome);
         t.setDescricao(limpar(form.descricao()));
         t.setObservacoesTecnicas(limpar(form.observacoesTecnicas()));
+        if (form.perfilResponsavel() != null) {
+            t.setPerfilResponsavel(limparPerfil(form.perfilResponsavel()));
+        }
         auditoriaService.registrar("ATUALIZAR_TIPO_EXAME", "tipos_exame", t.getId(), null,
-                Map.of("nome", t.getNome()));
+                detalhesComResponsavel("nome", t.getNome(), t.getPerfilResponsavel(), null));
         return paraResposta(t);
     }
 
@@ -148,9 +172,11 @@ public class CatalogoService {
         t.setNome(nome);
         t.setDescricao(limpar(form.descricao()));
         t.setPeriodicidadePadraoMeses(form.periodicidadePadraoMeses());
+        t.setPerfilResponsavel(limparPerfil(form.perfilResponsavel()));
+        t.setSigiloMedico(Boolean.TRUE.equals(form.sigiloMedico()));
         TipoDocumento salvo = tipoDocumentoRepository.save(t);
         auditoriaService.registrar("CRIAR_TIPO_DOCUMENTO", "tipos_documento", salvo.getId(), null,
-                Map.of("sigla", salvo.getSigla(), "nome", salvo.getNome()));
+                detalhesComResponsavel("sigla", salvo.getSigla(), salvo.getPerfilResponsavel(), salvo.isSigiloMedico()));
         return paraResposta(salvo);
     }
 
@@ -171,8 +197,14 @@ public class CatalogoService {
         t.setNome(nome);
         t.setDescricao(limpar(form.descricao()));
         t.setPeriodicidadePadraoMeses(form.periodicidadePadraoMeses());
+        if (form.perfilResponsavel() != null) {
+            t.setPerfilResponsavel(limparPerfil(form.perfilResponsavel()));
+        }
+        if (form.sigiloMedico() != null) {
+            t.setSigiloMedico(form.sigiloMedico());
+        }
         auditoriaService.registrar("ATUALIZAR_TIPO_DOCUMENTO", "tipos_documento", t.getId(), null,
-                Map.of("sigla", t.getSigla(), "nome", t.getNome()));
+                detalhesComResponsavel("sigla", t.getSigla(), t.getPerfilResponsavel(), t.isSigiloMedico()));
         return paraResposta(t);
     }
 
@@ -206,9 +238,11 @@ public class CatalogoService {
         t.setNome(nome);
         t.setDescricao(limpar(form.descricao()));
         t.setObservacoes(limpar(form.observacoes()));
+        t.setPerfilResponsavel(limparPerfil(form.perfilResponsavel()));
+        t.setSigiloMedico(Boolean.TRUE.equals(form.sigiloMedico()));
         TipoLaudo salvo = tipoLaudoRepository.save(t);
         auditoriaService.registrar("CRIAR_TIPO_LAUDO", "tipos_laudo", salvo.getId(), null,
-                Map.of("nome", salvo.getNome()));
+                detalhesComResponsavel("nome", salvo.getNome(), salvo.getPerfilResponsavel(), salvo.isSigiloMedico()));
         return paraResposta(salvo);
     }
 
@@ -223,8 +257,14 @@ public class CatalogoService {
         t.setNome(nome);
         t.setDescricao(limpar(form.descricao()));
         t.setObservacoes(limpar(form.observacoes()));
+        if (form.perfilResponsavel() != null) {
+            t.setPerfilResponsavel(limparPerfil(form.perfilResponsavel()));
+        }
+        if (form.sigiloMedico() != null) {
+            t.setSigiloMedico(form.sigiloMedico());
+        }
         auditoriaService.registrar("ATUALIZAR_TIPO_LAUDO", "tipos_laudo", t.getId(), null,
-                Map.of("nome", t.getNome()));
+                detalhesComResponsavel("nome", t.getNome(), t.getPerfilResponsavel(), t.isSigiloMedico()));
         return paraResposta(t);
     }
 
@@ -248,16 +288,36 @@ public class CatalogoService {
         return s == null || s.isBlank() ? null : s.trim();
     }
 
+    private static String limparPerfil(String s) {
+        return s == null || s.isBlank() ? null : s.trim().toUpperCase();
+    }
+
+    private static Map<String, Object> detalhesComResponsavel(String chave, String valor,
+            String perfilResponsavel, Boolean sigiloMedico) {
+        Map<String, Object> mapa = new java.util.LinkedHashMap<>();
+        mapa.put(chave, valor);
+        if (perfilResponsavel != null) {
+            mapa.put("perfilResponsavel", perfilResponsavel);
+        }
+        if (sigiloMedico != null) {
+            mapa.put("sigiloMedico", sigiloMedico);
+        }
+        return mapa;
+    }
+
     private static TipoExameResponse paraResposta(TipoExame t) {
-        return new TipoExameResponse(t.getId(), t.getNome(), t.getDescricao(), t.getObservacoesTecnicas(), t.isAtivo());
+        return new TipoExameResponse(t.getId(), t.getNome(), t.getDescricao(), t.getObservacoesTecnicas(),
+                t.isAtivo(), t.getPerfilResponsavel());
     }
 
     private static TipoDocumentoResponse paraResposta(TipoDocumento t) {
         return new TipoDocumentoResponse(
-                t.getId(), t.getSigla(), t.getNome(), t.getDescricao(), t.getPeriodicidadePadraoMeses(), t.isAtivo());
+                t.getId(), t.getSigla(), t.getNome(), t.getDescricao(), t.getPeriodicidadePadraoMeses(),
+                t.isAtivo(), t.getPerfilResponsavel(), t.isSigiloMedico());
     }
 
     private static TipoLaudoResponse paraResposta(TipoLaudo t) {
-        return new TipoLaudoResponse(t.getId(), t.getNome(), t.getDescricao(), t.getObservacoes(), t.isAtivo());
+        return new TipoLaudoResponse(t.getId(), t.getNome(), t.getDescricao(), t.getObservacoes(),
+                t.isAtivo(), t.getPerfilResponsavel(), t.isSigiloMedico());
     }
 }

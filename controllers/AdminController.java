@@ -27,7 +27,7 @@ public class AdminController {
     }
 
     @GetMapping("/auditoria")
-    @PreAuthorize("denyAll()")
+    @PreAuthorize(Perfis.GERENCIAR_USUARIOS)
     public PageResponse<AuditoriaService.LogAuditoriaResponse> listarAuditoria(
             @RequestParam(required = false) Long empresaId,
             @RequestParam(defaultValue = "0") int page,

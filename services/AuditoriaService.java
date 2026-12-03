@@ -1,6 +1,9 @@
 package br.com.saluris.service;
 
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -60,13 +63,21 @@ public class AuditoriaService {
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<LogAuditoriaResponse> listar(Long empresaId, Pageable pageable) {
+    public PageResponse<LogAuditoriaResponse> listar(Long empresaIdParam, Pageable pageable) {
+        Long empresaId = TenantContext.resolverEmpresaIdOpcional(empresaIdParam);
         Page<LogAuditoria> page = empresaId != null
                 ? logAuditoriaRepository.findByEmpresaIdOrderByCriadoEmDesc(empresaId, pageable)
                 : logAuditoriaRepository.findAllByOrderByCriadoEmDesc(pageable);
+        Set<Long> usuarioIds = page.getContent().stream()
+                .map(LogAuditoria::getUsuarioId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, String> nomesPorId = usuarioIds.isEmpty()
+                ? Map.of()
+                : usuarioRepository.findAllById(usuarioIds).stream()
+                        .collect(Collectors.toMap(Usuario::getId, Usuario::getNome, (a, b) -> a));
         return PageResponse.de(page, l -> {
-            String usuarioNome = l.getUsuarioId() == null ? null
-                    : usuarioRepository.findById(l.getUsuarioId()).map(Usuario::getNome).orElse(null);
+            String usuarioNome = l.getUsuarioId() == null ? null : nomesPorId.get(l.getUsuarioId());
             return new LogAuditoriaResponse(l.getId(), l.getEmpresaId(), l.getUsuarioId(), usuarioNome,
                     l.getAcao(), l.getEntidade(), l.getEntidadeId(), l.getDetalhes(), l.getIpOrigem(),
                     l.getCriadoEm());

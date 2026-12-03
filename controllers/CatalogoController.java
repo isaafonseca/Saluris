@@ -43,21 +43,21 @@ public class CatalogoController {
 
     @PostMapping("/tipos-exame")
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize(Perfis.ADMIN)
+    @PreAuthorize(Perfis.GERENCIAR_USUARIOS)
     public CatalogoService.TipoExameResponse criarTipoExame(
             @Valid @RequestBody CatalogoService.TipoExameForm form) {
         return catalogoService.criarTipoExame(form);
     }
 
     @PutMapping("/tipos-exame/{id}")
-    @PreAuthorize(Perfis.ADMIN)
+    @PreAuthorize(Perfis.GERENCIAR_USUARIOS)
     public CatalogoService.TipoExameResponse atualizarTipoExame(@PathVariable Long id,
             @Valid @RequestBody CatalogoService.TipoExameForm form) {
         return catalogoService.atualizarTipoExame(id, form);
     }
 
     @PatchMapping("/tipos-exame/{id}/ativo")
-    @PreAuthorize(Perfis.ADMIN)
+    @PreAuthorize(Perfis.GERENCIAR_USUARIOS)
     public CatalogoService.TipoExameResponse alterarAtivoTipoExame(@PathVariable Long id,
             @Valid @RequestBody AtivoRequest req) {
         return catalogoService.alterarAtivoTipoExame(id, req.ativo());
@@ -73,21 +73,21 @@ public class CatalogoController {
 
     @PostMapping("/tipos-documento")
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize(Perfis.ADMIN)
+    @PreAuthorize(Perfis.GERENCIAR_USUARIOS)
     public CatalogoService.TipoDocumentoResponse criarTipoDocumento(
             @Valid @RequestBody CatalogoService.TipoDocumentoForm form) {
         return catalogoService.criarTipoDocumento(form);
     }
 
     @PutMapping("/tipos-documento/{id}")
-    @PreAuthorize(Perfis.ADMIN)
+    @PreAuthorize(Perfis.GERENCIAR_USUARIOS)
     public CatalogoService.TipoDocumentoResponse atualizarTipoDocumento(@PathVariable Long id,
             @Valid @RequestBody CatalogoService.TipoDocumentoForm form) {
         return catalogoService.atualizarTipoDocumento(id, form);
     }
 
     @PatchMapping("/tipos-documento/{id}/ativo")
-    @PreAuthorize(Perfis.ADMIN)
+    @PreAuthorize(Perfis.GERENCIAR_USUARIOS)
     public CatalogoService.TipoDocumentoResponse alterarAtivoTipoDocumento(@PathVariable Long id,
             @Valid @RequestBody AtivoRequest req) {
         return catalogoService.alterarAtivoTipoDocumento(id, req.ativo());
@@ -103,21 +103,21 @@ public class CatalogoController {
 
     @PostMapping("/tipos-laudo")
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize(Perfis.ADMIN)
+    @PreAuthorize(Perfis.GERENCIAR_USUARIOS)
     public CatalogoService.TipoLaudoResponse criarTipoLaudo(
             @Valid @RequestBody CatalogoService.TipoLaudoForm form) {
         return catalogoService.criarTipoLaudo(form);
     }
 
     @PutMapping("/tipos-laudo/{id}")
-    @PreAuthorize(Perfis.ADMIN)
+    @PreAuthorize(Perfis.GERENCIAR_USUARIOS)
     public CatalogoService.TipoLaudoResponse atualizarTipoLaudo(@PathVariable Long id,
             @Valid @RequestBody CatalogoService.TipoLaudoForm form) {
         return catalogoService.atualizarTipoLaudo(id, form);
     }
 
     @PatchMapping("/tipos-laudo/{id}/ativo")
-    @PreAuthorize(Perfis.ADMIN)
+    @PreAuthorize(Perfis.GERENCIAR_USUARIOS)
     public CatalogoService.TipoLaudoResponse alterarAtivoTipoLaudo(@PathVariable Long id,
             @Valid @RequestBody AtivoRequest req) {
         return catalogoService.alterarAtivoTipoLaudo(id, req.ativo());

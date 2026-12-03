@@ -54,10 +54,57 @@ public class SchemaInitializer implements ApplicationRunner {
             } else {
                 garantirConstraintPerfilUsuarios(conn);
                 garantirConstraintMarcoNotificacoes(conn);
+                garantirMigracoesAdicionais(conn);
                 if (contarRegistros(conn, "nr_trechos") == 0) {
                     log.info("Populando base de conhecimento de NRs (03_nr_seed.sql)...");
                     executarScript(conn, "db/03_nr_seed.sql");
                 }
+            }
+        }
+    }
+
+    private void garantirMigracoesAdicionais(Connection conn) throws SQLException {
+        if (tabelaExiste(conn, "envios_email")) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("ALTER TABLE envios_email ALTER COLUMN status TYPE VARCHAR(25);");
+            }
+        }
+        if (tabelaExiste(conn, "tipos_exame")) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("ALTER TABLE tipos_exame ADD COLUMN IF NOT EXISTS perfil_responsavel VARCHAR(30);");
+            }
+        }
+        if (tabelaExiste(conn, "tipos_documento")) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("""
+                        ALTER TABLE tipos_documento ADD COLUMN IF NOT EXISTS perfil_responsavel VARCHAR(30);
+                        ALTER TABLE tipos_documento ADD COLUMN IF NOT EXISTS sigilo_medico BOOLEAN NOT NULL DEFAULT FALSE;
+                        """);
+            }
+        }
+        if (tabelaExiste(conn, "tipos_laudo")) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("""
+                        ALTER TABLE tipos_laudo ADD COLUMN IF NOT EXISTS perfil_responsavel VARCHAR(30);
+                        ALTER TABLE tipos_laudo ADD COLUMN IF NOT EXISTS sigilo_medico BOOLEAN NOT NULL DEFAULT FALSE;
+                        """);
+            }
+        }
+        if (tabelaExiste(conn, "documentos")) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("""
+                        ALTER TABLE documentos ADD COLUMN IF NOT EXISTS colaborador_id BIGINT;
+                        ALTER TABLE documentos ADD COLUMN IF NOT EXISTS medico_id BIGINT;
+                        ALTER TABLE documentos ADD COLUMN IF NOT EXISTS sigilo_medico BOOLEAN NOT NULL DEFAULT FALSE;
+                        ALTER TABLE documentos ADD COLUMN IF NOT EXISTS validado_sst BOOLEAN NOT NULL DEFAULT TRUE;
+                        ALTER TABLE documentos ADD COLUMN IF NOT EXISTS validado_por BIGINT;
+                        ALTER TABLE documentos ADD COLUMN IF NOT EXISTS validado_em TIMESTAMPTZ;
+                        """);
+            }
+        }
+        if (tabelaExiste(conn, "laudos")) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("ALTER TABLE laudos ADD COLUMN IF NOT EXISTS sigilo_medico BOOLEAN NOT NULL DEFAULT FALSE;");
             }
         }
     }

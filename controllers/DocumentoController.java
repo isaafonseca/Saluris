@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -34,7 +35,7 @@ public class DocumentoController {
     }
 
     @GetMapping
-    @PreAuthorize(Perfis.CONFORMIDADE)
+    @PreAuthorize(Perfis.EMPRESA_USUARIOS)
     public List<DocumentoService.DocumentoResponse> listar(
             @RequestParam(required = false) Long empresaId,
             @RequestParam(defaultValue = "false") boolean somenteVigentes) {
@@ -51,13 +52,16 @@ public class DocumentoController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataEmissao,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataValidade,
             @RequestParam(required = false) Long documentoBaseId,
+            @RequestParam(required = false) Long colaboradorId,
+            @RequestParam(required = false) Long medicoId,
+            @RequestParam(required = false) Boolean requerAssinaturaMedica,
             @RequestParam("arquivo") MultipartFile arquivo) {
         return documentoService.criar(tipoDocumentoId, titulo, descricao, dataEmissao, dataValidade,
-                documentoBaseId, arquivo);
+                documentoBaseId, colaboradorId, medicoId, requerAssinaturaMedica, arquivo);
     }
 
     @GetMapping("/{id}/arquivo")
-    @PreAuthorize(Perfis.OPERACIONAL)
+    @PreAuthorize(Perfis.EMPRESA_USUARIOS)
     public ResponseEntity<byte[]> baixarArquivo(@PathVariable Long id) {
         ArquivoStorageService.PdfCarregado pdf = documentoService.baixarArquivo(id);
         return ResponseEntity.ok()
@@ -65,5 +69,18 @@ public class DocumentoController {
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         ContentDisposition.inline().filename(pdf.nomeOriginal()).build().toString())
                 .body(pdf.bytes());
+    }
+
+    @PostMapping("/{id}/validar")
+    @PreAuthorize(Perfis.ESPECIALISTA)
+    public DocumentoService.DocumentoResponse validar(@PathVariable Long id) {
+        return documentoService.validar(id);
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize(Perfis.MEDICO)
+    public void excluir(@PathVariable Long id) {
+        documentoService.excluir(id);
     }
 }

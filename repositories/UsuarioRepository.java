@@ -17,6 +17,12 @@ public interface UsuarioRepository extends JpaRepository<Usuario, Long> {
 
     boolean existsByEmailIgnoreCase(String email);
 
+    @Query(value = "SELECT EXISTS (SELECT 1 FROM usuarios WHERE LOWER(email) = LOWER(:email))", nativeQuery = true)
+    boolean existsGlobalByEmailIgnoreCase(@Param("email") String email);
+
+    @Query(value = "SELECT EXISTS (SELECT 1 FROM usuarios WHERE LOWER(email) = LOWER(:email) AND id <> :id)", nativeQuery = true)
+    boolean existsGlobalByEmailIgnoreCaseAndIdNot(@Param("email") String email, @Param("id") Long id);
+
     boolean existsByPerfil(Perfil perfil);
 
     List<Usuario> findByPerfil(Perfil perfil);

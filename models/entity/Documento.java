@@ -1,6 +1,7 @@
 package br.com.saluris.domain.entity;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 
 import org.hibernate.annotations.Filter;
 
@@ -36,6 +37,27 @@ public class Documento extends TenantAuditableEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "documento_base_id")
     private Documento documentoBase;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "colaborador_id")
+    private Colaborador colaborador;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "medico_id")
+    private Usuario medicoResponsavel;
+
+    @Column(name = "sigilo_medico", nullable = false)
+    private boolean sigiloMedico = false;
+
+    @Column(name = "validado_sst", nullable = false)
+    private boolean validadoSst = true;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "validado_por")
+    private Usuario validadoPor;
+
+    @Column(name = "validado_em")
+    private OffsetDateTime validadoEm;
 
     @Column(name = "titulo", nullable = false, length = 200)
     private String titulo;

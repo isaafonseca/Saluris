@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import br.com.saluris.domain.entity.Notificacao;
+import br.com.saluris.domain.enums.TipoNotificacao;
 
 public interface NotificacaoRepository extends JpaRepository<Notificacao, Long> {
 
@@ -22,6 +23,9 @@ public interface NotificacaoRepository extends JpaRepository<Notificacao, Long> 
 
     boolean existsByUsuarioIdAndExameIdAndMarcoDiasAndDataReferencia(Long usuarioId, Long exameId, Integer marcoDias,
             LocalDate dataReferencia);
+
+    boolean existsByUsuarioIdAndExameIdAndTipoAndDataReferencia(Long usuarioId, Long exameId,
+            TipoNotificacao tipo, LocalDate dataReferencia);
 
     boolean existsByUsuarioIdAndDocumentoIdAndMarcoDiasAndDataReferencia(Long usuarioId, Long documentoId,
             Integer marcoDias, LocalDate dataReferencia);

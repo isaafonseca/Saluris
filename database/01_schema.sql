@@ -194,6 +194,7 @@ CREATE TABLE tipos_exame (
     nome                 VARCHAR(120) NOT NULL,         -- ex.: Audiometria
     descricao            VARCHAR(500),
     observacoes_tecnicas VARCHAR(1000),
+    perfil_responsavel   VARCHAR(30),
     ativo                BOOLEAN      NOT NULL DEFAULT TRUE,
     criado_em            TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     atualizado_em        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
@@ -206,6 +207,8 @@ CREATE TABLE tipos_documento (
     nome                      VARCHAR(150) NOT NULL,
     descricao                 VARCHAR(500),
     periodicidade_padrao_meses SMALLINT    NOT NULL,    -- RN03: anual (12) ou bienal (24)
+    perfil_responsavel        VARCHAR(30),
+    sigilo_medico             BOOLEAN      NOT NULL DEFAULT FALSE,
     ativo                     BOOLEAN      NOT NULL DEFAULT TRUE,
     criado_em                 TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     atualizado_em             TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
@@ -215,13 +218,15 @@ CREATE TABLE tipos_documento (
 );
 
 CREATE TABLE tipos_laudo (
-    id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    nome           VARCHAR(150) NOT NULL,
-    descricao      VARCHAR(500),
-    observacoes    VARCHAR(1000),
-    ativo          BOOLEAN      NOT NULL DEFAULT TRUE,
-    criado_em      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    atualizado_em  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    id                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nome                VARCHAR(150) NOT NULL,
+    descricao           VARCHAR(500),
+    observacoes         VARCHAR(1000),
+    perfil_responsavel  VARCHAR(30),
+    sigilo_medico       BOOLEAN      NOT NULL DEFAULT FALSE,
+    ativo               BOOLEAN      NOT NULL DEFAULT TRUE,
+    criado_em           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    atualizado_em       TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     CONSTRAINT uk_tipos_laudo_nome UNIQUE (nome)
 );
 
@@ -418,6 +423,12 @@ CREATE TABLE documentos (
     empresa_id         BIGINT       NOT NULL,
     tipo_documento_id  BIGINT       NOT NULL,
     documento_base_id  BIGINT,
+    colaborador_id     BIGINT,
+    medico_id          BIGINT,
+    sigilo_medico      BOOLEAN      NOT NULL DEFAULT FALSE,
+    validado_sst       BOOLEAN      NOT NULL DEFAULT TRUE,
+    validado_por       BIGINT,
+    validado_em        TIMESTAMPTZ,
     titulo             VARCHAR(200) NOT NULL,
     descricao          VARCHAR(500),
     versao             INTEGER      NOT NULL DEFAULT 1,
@@ -436,6 +447,12 @@ CREATE TABLE documentos (
         REFERENCES empresas (id) ON DELETE RESTRICT,
     CONSTRAINT fk_documentos_tipo FOREIGN KEY (tipo_documento_id)
         REFERENCES tipos_documento (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_documentos_colaborador FOREIGN KEY (colaborador_id, empresa_id)
+        REFERENCES colaboradores (id, empresa_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_documentos_medico FOREIGN KEY (medico_id, empresa_id)
+        REFERENCES usuarios (id, empresa_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_documentos_validado_por FOREIGN KEY (validado_por, empresa_id)
+        REFERENCES usuarios (id, empresa_id) ON DELETE RESTRICT,
     CONSTRAINT fk_documentos_enviado_por FOREIGN KEY (enviado_por, empresa_id)
         REFERENCES usuarios (id, empresa_id) ON DELETE RESTRICT,
     CONSTRAINT uk_documentos_id_empresa UNIQUE (id, empresa_id),
@@ -467,6 +484,7 @@ CREATE TABLE laudos (
     exame_id             BIGINT,                          -- ou vinculado a um exame
     titulo               VARCHAR(200) NOT NULL,
     descricao            VARCHAR(1000),
+    sigilo_medico        BOOLEAN      NOT NULL DEFAULT FALSE,
     status               VARCHAR(25)  NOT NULL DEFAULT 'AGUARDANDO_ASSINATURA',
     data_emissao         DATE         NOT NULL DEFAULT CURRENT_DATE,
     data_validade        DATE,
@@ -577,7 +595,7 @@ CREATE TABLE envios_email (
     assunto           VARCHAR(250) NOT NULL,
     corpo             TEXT         NOT NULL,
     sensivel          BOOLEAN      NOT NULL DEFAULT FALSE,   -- corpo apagado após o envio (ex.: senha temporária)
-    status            VARCHAR(15)  NOT NULL DEFAULT 'PENDENTE',
+    status            VARCHAR(25)  NOT NULL DEFAULT 'PENDENTE',
     tentativas        SMALLINT     NOT NULL DEFAULT 0,
     max_tentativas    SMALLINT     NOT NULL DEFAULT 5,
     proxima_tentativa TIMESTAMPTZ  NOT NULL DEFAULT NOW(),

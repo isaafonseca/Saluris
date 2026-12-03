@@ -9,6 +9,7 @@ import java.util.Set;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -31,6 +32,7 @@ import br.com.saluris.repository.DocumentoRepository;
 import br.com.saluris.repository.ExameRepository;
 import br.com.saluris.repository.MatrizExameRepository;
 import br.com.saluris.repository.UsuarioRepository;
+import br.com.saluris.security.UsuarioPrincipal;
 import br.com.saluris.shared.dto.PageResponse;
 import br.com.saluris.shared.util.ValidadeCalculator;
 import br.com.saluris.tenant.TenantContext;
@@ -201,6 +203,9 @@ public class ExameService {
             throw new RegraNegocioException("A data de realização do exame não pode ser futura.");
         }
         Exame exame = buscarDoTenant(id);
+        if (!exame.getColaborador().isAtivo()) {
+            throw new RegraNegocioException("Não é possível registrar resultado de exame para um colaborador desativado.");
+        }
         if (exame.getStatusFluxo() == StatusFluxoExame.HOMOLOGADO) {
             throw new RegraNegocioException("Este exame já foi homologado.");
         }
@@ -227,10 +232,23 @@ public class ExameService {
         return paraResposta(exame, hoje);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public ArquivoStorageService.PdfCarregado baixarArquivo(Long id) {
         Exame exame = buscarDoTenant(id);
-        return arquivoStorageService.carregarPdf(exame.getArquivo());
+        UsuarioPrincipal atual = TenantContext.exigirUsuario();
+        if (atual.getPerfil() == Perfil.MEDICO_TRABALHO
+                && exame.getAssinatura() != null
+                && exame.getAssinatura().getMedico() != null
+                && !exame.getAssinatura().getMedico().getId().equals(atual.getId())) {
+            throw new AccessDeniedException(
+                    "Acesso negado: este exame está atribuído a outro Médico do Trabalho.");
+        }
+        ArquivoStorageService.PdfCarregado pdf = arquivoStorageService.carregarPdf(exame.getArquivo());
+        auditoriaService.registrar("EXPORTAR_EXAME", "exames", exame.getId(), exame.getEmpresaId(),
+                Map.of("colaborador", exame.getColaborador().getNome(),
+                        "tipoExame", exame.getTipoExame().getNome(),
+                        "arquivo", exame.getArquivo().getNome()));
+        return pdf;
     }
 
     /**

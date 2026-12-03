@@ -24,6 +24,9 @@ public class TipoExame extends AuditableEntity {
     @Column(name = "observacoes_tecnicas", length = 1000)
     private String observacoesTecnicas;
 
+    @Column(name = "perfil_responsavel", length = 30)
+    private String perfilResponsavel;
+
     @Column(name = "ativo", nullable = false)
     private boolean ativo = true;
 }

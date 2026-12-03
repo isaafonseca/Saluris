@@ -20,7 +20,7 @@ import br.com.saluris.service.DashboardRelatorioService.FiltroDashboardRelatorio
 
 @RestController
 @RequestMapping("/api")
-@PreAuthorize(Perfis.CONFORMIDADE)
+@PreAuthorize(Perfis.CONFORMIDADE_E_ADMIN_EMPRESA)
 public class DashboardRelatorioController {
 
     private final DashboardRelatorioService service;

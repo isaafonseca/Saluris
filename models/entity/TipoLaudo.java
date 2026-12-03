@@ -24,6 +24,12 @@ public class TipoLaudo extends AuditableEntity {
     @Column(name = "observacoes", length = 1000)
     private String observacoes;
 
+    @Column(name = "perfil_responsavel", length = 30)
+    private String perfilResponsavel;
+
+    @Column(name = "sigilo_medico", nullable = false)
+    private boolean sigiloMedico = false;
+
     @Column(name = "ativo", nullable = false)
     private boolean ativo = true;
 }

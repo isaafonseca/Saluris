@@ -3,6 +3,7 @@ package br.com.saluris.service;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -97,9 +98,31 @@ public class ArquivoStorageService {
             throw new RecursoNaoEncontradoException("Arquivo PDF não encontrado no armazenamento.");
         }
         try {
-            return new PdfCarregado(arquivo.getNome(), Files.readAllBytes(caminho));
+            byte[] bytes = Files.readAllBytes(caminho);
+            if (arquivo.getSha256() != null && !arquivo.getSha256().isBlank()) {
+                String shaAtual = calcularSha256(bytes);
+                if (!shaAtual.equalsIgnoreCase(arquivo.getSha256())) {
+                    throw new IllegalStateException("Falha de integridade do arquivo PDF (SHA-256 divergente).");
+                }
+            }
+            return new PdfCarregado(arquivo.getNome(), bytes);
         } catch (IOException e) {
             throw new IllegalStateException("Erro ao ler o arquivo PDF.", e);
+        }
+    }
+
+    public void removerArquivoSeExistir(ArquivoPdf arquivo) {
+        if (arquivo == null || arquivo.getPath() == null) {
+            return;
+        }
+        Path caminho = diretorioBase.resolve(arquivo.getPath()).normalize();
+        if (!caminho.startsWith(diretorioBase.normalize())) {
+            throw new RegraNegocioException("Caminho de armazenamento inválido.");
+        }
+        try {
+            Files.deleteIfExists(caminho);
+        } catch (IOException e) {
+            throw new IllegalStateException("Erro ao remover o arquivo PDF do armazenamento.", e);
         }
     }
 
@@ -116,7 +139,14 @@ public class ArquivoStorageService {
         if (original == null || original.isBlank()) {
             return "documento.pdf";
         }
-        String base = Path.of(original).getFileName().toString().trim();
+        String base;
+        try {
+            base = Path.of(original).getFileName().toString().trim();
+        } catch (InvalidPathException e) {
+            String limpo = original.replaceAll("[\\\\/:*?\"<>|\\r\\n]", "_").trim();
+            int idx = limpo.lastIndexOf('_');
+            base = idx >= 0 && idx < limpo.length() - 1 ? limpo : limpo;
+        }
         base = base.replaceAll("[\\r\\n\"\\\\/]", "_");
         return base.isEmpty() ? "documento.pdf" : base;
     }

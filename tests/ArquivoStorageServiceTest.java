@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.web.MockMultipartFile;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import br.com.saluris.config.SalurisProperties;
@@ -45,5 +46,24 @@ class ArquivoStorageServiceTest {
                 "NAO_E_PDF".getBytes(StandardCharsets.UTF_8));
         assertThatThrownBy(() -> service.armazenarPdf(falsoPdf, 1L))
                 .isInstanceOf(RegraNegocioException.class);
+    }
+
+    @Test
+    void deveDetectarAdulteracaoDePdfViaSha256() throws Exception {
+        SalurisProperties props = new SalurisProperties(
+                null, null, null, new SalurisProperties.Storage(tempDir.toString()), null);
+        ArquivoStorageService service = new ArquivoStorageService(props);
+
+        MockMultipartFile pdfValido = new MockMultipartFile(
+                "arquivo", "laudo.pdf", "application/pdf",
+                "%PDF-1.4 conteudo original integro".getBytes(StandardCharsets.US_ASCII));
+        ArquivoPdf salvo = service.armazenarPdf(pdfValido, 2L);
+
+        Path arquivoEmDisco = tempDir.resolve(salvo.getPath());
+        Files.write(arquivoEmDisco, "%PDF-1.4 conteudo adulterado".getBytes(StandardCharsets.US_ASCII));
+
+        assertThatThrownBy(() -> service.carregarPdf(salvo))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("SHA-256");
     }
 }

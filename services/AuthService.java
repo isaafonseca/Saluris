@@ -1,6 +1,7 @@
 package br.com.saluris.service;
 
 import java.time.OffsetDateTime;
+import java.util.Map;
 
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -30,15 +31,17 @@ public class AuthService {
     private final UsuarioRepository usuarioRepository;
     private final EmpresaRepository empresaRepository;
     private final PasswordEncoder passwordEncoder;
+    private final AuditoriaService auditoriaService;
 
     public AuthService(AuthenticationManager authenticationManager, JwtService jwtService,
             UsuarioRepository usuarioRepository, EmpresaRepository empresaRepository,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder, AuditoriaService auditoriaService) {
         this.authenticationManager = authenticationManager;
         this.jwtService = jwtService;
         this.usuarioRepository = usuarioRepository;
         this.empresaRepository = empresaRepository;
         this.passwordEncoder = passwordEncoder;
+        this.auditoriaService = auditoriaService;
     }
 
     @Transactional
@@ -49,6 +52,8 @@ public class AuthService {
 
         Usuario usuario = buscar(principal.getId());
         usuario.setUltimoAcesso(OffsetDateTime.now());
+        auditoriaService.registrar("LOGIN", "usuarios", usuario.getId(), usuario.getEmpresaId(),
+                Map.of("email", usuario.getEmail(), "perfil", usuario.getPerfil().name()));
 
         JwtService.TokenEmitido emitido = jwtService.gerarToken(principal);
         return new LoginResponse(emitido.token(), "Bearer", emitido.expiraEm(), paraResposta(usuario));
@@ -70,6 +75,8 @@ public class AuthService {
         }
         usuario.setSenhaHash(passwordEncoder.encode(request.novaSenha()));
         usuario.setDeveTrocarSenha(false);
+        auditoriaService.registrar("TROCAR_SENHA", "usuarios", usuario.getId(), usuario.getEmpresaId(),
+                Map.of("email", usuario.getEmail()));
     }
 
     private Usuario buscar(Long id) {

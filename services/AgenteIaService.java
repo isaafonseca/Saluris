@@ -56,10 +56,10 @@ public class AgenteIaService {
     private static final Pattern PADRAO_NR = Pattern.compile("\\bnr[-\\s]?0?(\\d{1,2})\\b", Pattern.CASE_INSENSITIVE);
 
     private static final List<Pattern> PADROES_RECUSA_LAUDO_DIAGNOSTICO = List.of(
-            Pattern.compile("\\b(emit[aei]\\w*|ger[aei]\\w*| assin[aei]\\w*|fa[cç][ao]|redij[ao]|elabor[aei]\\w*)\\b.{0,40}\\b(laudo|aso|atestado|parecer\\s+m[eé]dico|diagn[oó]stico|receita)\\b", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("\\b(laudo|aso|atestado|parecer\\s+m[eé]dico|diagn[oó]stico)\\b.{0,30}\\b(pronto|oficial|assinado|para\\s+o\\s+colaborador|para\\s+o\\s+paciente)\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\b(emit[aei]\\w*|ger[aei]\\w*|assin[aei]\\w*|fa[cç][ao]|redij[ao]|elabor[aei]\\w*)\\b.{0,40}\\b(laudo|aso|atestado|parecer\\s+(?:m[eé]dico|t[eé]cnico)|diagn[oó]stico|receita)\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\b(laudo|aso|atestado|parecer\\s+(?:m[eé]dico|t[eé]cnico)|diagn[oó]stico)\\b.{0,30}\\b(pronto|oficial|assinado|conclusivo|para\\s+o\\s+colaborador|para\\s+o\\s+paciente)\\b", Pattern.CASE_INSENSITIVE),
             Pattern.compile("\\b(diagnosticar|prescrever|receitar\\s+medicamento|atestar\\s+aptid[aã]o|declarar\\s+apto|declarar\\s+inapto)\\b", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("\\b(qual\\s+o\\s+diagn[oó]stico|me\\s+d[eê]\\s+um\\s+diagn[oó]stico|d[eê]\\s+um\\s+parecer\\s+m[eé]dico)\\b", Pattern.CASE_INSENSITIVE)
+            Pattern.compile("\\b(qual\\s+o\\s+diagn[oó]stico|me\\s+d[eê]\\s+um\\s+diagn[oó]stico|d[eê]\\s+um\\s+parecer\\s+(?:m[eé]dico|t[eé]cnico))\\b", Pattern.CASE_INSENSITIVE)
     );
 
     private static final Set<String> STOPWORDS = Set.of(
@@ -70,11 +70,18 @@ public class AgenteIaService {
     );
 
     private static final Set<String> TERMOS_DOMINIO_SST = Set.of(
-            "sst", "nr", "norma", "regulamentadora", "pgr", "pcmso", "ltcat", "aso", "exame", "exames",
-            "periodico", "admissional", "demissional", "audiometria", "epi", "ca", "cipa", "sesmt",
-            "insalubridade", "periculosidade", "ergonomia", "aet", "aep", "risco", "riscos", "ocupacional",
-            "trabalho", "trabalhador", "colaborador", "seguranca", "saude", "treinamento", "capacitacao",
-            "altura", "eletricidade", "ruido", "confinado", "incendi", "esocial", "gro", "laudo", "medico"
+            "sst", "nr", "nrs", "norma", "normas", "regulamentadora", "regulamentadoras",
+            "pgr", "pcmso", "ltcat", "aso", "exame", "exames",
+            "periodico", "periodicos", "admissional", "demissional", "audiometria",
+            "epi", "epis", "ca", "cipa", "sesmt",
+            "insalubridade", "insalubre", "periculosidade", "perigoso",
+            "ergonomia", "ergonomico", "ergonomica", "aet", "aep",
+            "risco", "riscos", "ocupacional", "ocupacionais",
+            "trabalho", "trabalhador", "trabalhadores", "colaborador", "colaboradores",
+            "seguranca", "saude", "treinamento", "treinamentos", "capacitacao", "capacitacoes",
+            "altura", "eletricidade", "ruido", "ruidos", "confinado", "confinados",
+            "incendio", "incendios", "extintor", "esocial", "gro",
+            "laudo", "laudos", "medico", "medicos"
     );
 
     private static final String SYSTEM_PROMPT = """
@@ -192,15 +199,21 @@ public class AgenteIaService {
         String textoPergunta = req.pergunta().trim();
 
         IaConversa conversa;
+        List<IaMensagem> historico = List.of();
         if (req.conversaId() != null) {
             conversa = conversaRepository.findByIdAndUsuarioId(req.conversaId(), usuario.getId())
                     .orElseThrow(() -> new RecursoNaoEncontradoException("Conversa não encontrada."));
+            List<IaMensagem> anteriores = mensagemRepository.findByConversaIdOrderByCriadoEmAsc(conversa.getId());
+            int inicio = Math.max(0, anteriores.size() - 6);
+            historico = anteriores.subList(inicio, anteriores.size());
         } else {
             conversa = new IaConversa();
             conversa.setEmpresaId(usuario.getEmpresaId());
             conversa.setUsuario(usuario);
             conversa.setTitulo(gerarTitulo(textoPergunta));
             conversa = conversaRepository.save(conversa);
+            auditoriaService.registrar("CRIAR_CONVERSA_IA", "ia_conversas", conversa.getId(), usuario.getEmpresaId(),
+                    Map.of("titulo", conversa.getTitulo()));
         }
 
         IaMensagem msgUsuario = new IaMensagem();
@@ -209,7 +222,7 @@ public class AgenteIaService {
         msgUsuario.setConteudo(textoPergunta);
         msgUsuario = mensagemRepository.save(msgUsuario);
 
-        ResultadoGeracao geracao = processarPergunta(textoPergunta);
+        ResultadoGeracao geracao = processarPergunta(textoPergunta, historico);
 
         IaMensagem msgAssistente = new IaMensagem();
         msgAssistente.setConversa(conversa);
@@ -219,7 +232,7 @@ public class AgenteIaService {
         msgAssistente.setFontes(geracao.fontes().stream().map(AgenteIaService::fonteParaMapa).toList());
         msgAssistente = mensagemRepository.save(msgAssistente);
 
-        conversa.setTitulo(conversa.getTitulo()); // atualiza timestamp via @PreUpdate se editado
+        conversa.setAtualizadoEm(OffsetDateTime.now());
 
         return new RespostaIaResponse(conversa.getId(), paraResposta(msgUsuario), paraResposta(msgAssistente));
     }
@@ -230,7 +243,7 @@ public class AgenteIaService {
             List<FonteNormativa> fontes) {
     }
 
-    private ResultadoGeracao processarPergunta(String pergunta) {
+    private ResultadoGeracao processarPergunta(String pergunta, List<IaMensagem> historico) {
         // 1. Guarda-corpo determinístico contra emissão de laudos, pareceres médicos ou diagnósticos (RN07 / RF29)
         if (solicitaLaudoOuDiagnostico(pergunta)) {
             return new ResultadoGeracao(
@@ -264,7 +277,7 @@ public class AgenteIaService {
         boolean temChave = props.ia() != null && props.ia().apiKey() != null && !props.ia().apiKey().isBlank();
         if (temChave) {
             try {
-                return chamarOpenAi(pergunta, trechos, fontes);
+                return chamarOpenAi(pergunta, trechos, fontes, historico);
             } catch (Exception e) {
                 log.warn("Falha ao consultar API OpenAI; utilizando resposta baseada na base local de NRs: {}",
                         e.getMessage());
@@ -299,8 +312,8 @@ public class AgenteIaService {
         return new ResultadoGeracao(ClassificacaoResposta.RESPONDIDA, sb.toString(), fontes);
     }
 
-    private ResultadoGeracao chamarOpenAi(String pergunta, List<NrTrecho> trechos, List<FonteNormativa> fontes)
-            throws Exception {
+    private ResultadoGeracao chamarOpenAi(String pergunta, List<NrTrecho> trechos,
+            List<FonteNormativa> fontes, List<IaMensagem> historico) throws Exception {
         StringBuilder contexto = new StringBuilder("Trechos de Normas Regulamentadoras recuperados da base:\n");
         if (trechos.isEmpty()) {
             contexto.append("(Nenhum trecho específico encontrado na busca textual.)\n");
@@ -313,14 +326,21 @@ public class AgenteIaService {
         }
         contexto.append("\nPergunta do usuário: ").append(pergunta);
 
+        List<Map<String, String>> messages = new ArrayList<>();
+        messages.add(Map.of("role", "system", "content", SYSTEM_PROMPT));
+        if (historico != null) {
+            for (IaMensagem msg : historico) {
+                String role = msg.getPapel() == PapelMensagem.USUARIO ? "user" : "assistant";
+                messages.add(Map.of("role", role, "content", msg.getConteudo()));
+            }
+        }
+        messages.add(Map.of("role", "user", "content", contexto.toString()));
+
         Map<String, Object> body = Map.of(
                 "model", props.ia().modelo(),
                 "temperature", 0.1,
                 "response_format", Map.of("type", "json_object"),
-                "messages", List.of(
-                        Map.of("role", "system", "content", SYSTEM_PROMPT),
-                        Map.of("role", "user", "content", contexto.toString())
-                )
+                "messages", messages
         );
 
         String respJson = restClient.post()
@@ -422,8 +442,8 @@ public class AgenteIaService {
         if (PADRAO_NR.matcher(norm).find()) {
             return true;
         }
-        for (String termo : TERMOS_DOMINIO_SST) {
-            if (norm.contains(termo)) {
+        for (String token : norm.split("[^a-z0-9]+")) {
+            if (!token.isEmpty() && TERMOS_DOMINIO_SST.contains(token)) {
                 return true;
             }
         }

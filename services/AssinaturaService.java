@@ -189,6 +189,9 @@ public class AssinaturaService {
                 .findByFuncaoIdAndSetorIdAndTipoExameId(
                         colab.getFuncao().getId(), colab.getSetor().getId(), homologado.getTipoExame().getId())
                 .orElse(homologado.getMatrizExame());
+        if (regraAtual != null && !regraAtual.isObrigatorio()) {
+            return;
+        }
         int periodicidade = regraAtual != null ? regraAtual.getPeriodicidadeMeses() : homologado.getPeriodicidadeMeses();
         LocalDate base = homologado.getDataRealizacao() != null ? homologado.getDataRealizacao() : hoje;
         LocalDate proximoVencimento = base.plusMonths(periodicidade);

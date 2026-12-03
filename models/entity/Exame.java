@@ -104,6 +104,9 @@ public class Exame extends TenantAuditableEntity {
 
     /** Envia o exame realizado (com PDF) para a fila de assinatura do médico. */
     public void enviarParaAssinatura() {
+        if (statusFluxo == StatusFluxoExame.HOMOLOGADO) {
+            throw new RegraNegocioException("Este exame já foi homologado.");
+        }
         if (dataRealizacao == null) {
             throw new RegraNegocioException("Informe a data de realização do exame.");
         }

@@ -133,7 +133,7 @@ public class UsuarioService {
     @Transactional
     public UsuarioCriadoResponse criar(UsuarioCreateRequest req) {
         String email = req.email().trim().toLowerCase();
-        if (usuarioRepository.existsByEmailIgnoreCase(email)) {
+        if (usuarioRepository.existsGlobalByEmailIgnoreCase(email)) {
             throw new ConflitoException("Já existe um usuário cadastrado com este e-mail.");
         }
 
@@ -212,11 +212,9 @@ public class UsuarioService {
         }
         if (req.email() != null && !req.email().isBlank()) {
             String novoEmail = req.email().trim().toLowerCase(Locale.ROOT);
-            usuarioRepository.findByEmailIgnoreCase(novoEmail)
-                    .filter(outro -> !outro.getId().equals(u.getId()))
-                    .ifPresent(outro -> {
-                        throw new ConflitoException("Já existe outro usuário cadastrado com este e-mail.");
-                    });
+            if (usuarioRepository.existsGlobalByEmailIgnoreCaseAndIdNot(novoEmail, u.getId())) {
+                throw new ConflitoException("Já existe outro usuário cadastrado com este e-mail.");
+            }
             u.setEmail(novoEmail);
         }
         u.setNome(req.nome().trim());

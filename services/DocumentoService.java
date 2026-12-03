@@ -7,11 +7,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import br.com.saluris.domain.entity.ArquivoPdf;
+import br.com.saluris.domain.entity.AssinaturaMedica;
+import br.com.saluris.domain.entity.Colaborador;
 import br.com.saluris.domain.entity.Documento;
 import br.com.saluris.domain.entity.TipoDocumento;
 import br.com.saluris.domain.entity.Usuario;
@@ -20,9 +23,11 @@ import br.com.saluris.domain.enums.StatusValidade;
 import br.com.saluris.domain.enums.TipoNotificacao;
 import br.com.saluris.exception.RecursoNaoEncontradoException;
 import br.com.saluris.exception.RegraNegocioException;
+import br.com.saluris.repository.ColaboradorRepository;
 import br.com.saluris.repository.DocumentoRepository;
 import br.com.saluris.repository.TipoDocumentoRepository;
 import br.com.saluris.repository.UsuarioRepository;
+import br.com.saluris.security.UsuarioPrincipal;
 import br.com.saluris.shared.util.ValidadeCalculator;
 import br.com.saluris.tenant.TenantContext;
 
@@ -49,11 +54,27 @@ public class DocumentoService {
             String arquivoNome,
             String enviadoPorNome,
             OffsetDateTime criadoEm,
-            boolean vigente) {
+            boolean vigente,
+            boolean sigiloMedico,
+            Long colaboradorId,
+            String colaboradorNome,
+            Long medicoResponsavelId,
+            String medicoResponsavelNome,
+            boolean validadoSst) {
+
+        public DocumentoResponse(Long id, Long tipoDocumentoId, String tipoDocumentoSigla, String tipoDocumentoNome,
+                String titulo, String descricao, Integer versao, LocalDate dataEmissao, LocalDate dataValidade,
+                long diasParaVencer, StatusValidade statusValidade, Long documentoBaseId, String documentoBaseTitulo,
+                String arquivoNome, String enviadoPorNome, OffsetDateTime criadoEm, boolean vigente) {
+            this(id, tipoDocumentoId, tipoDocumentoSigla, tipoDocumentoNome, titulo, descricao, versao, dataEmissao,
+                    dataValidade, diasParaVencer, statusValidade, documentoBaseId, documentoBaseTitulo, arquivoNome,
+                    enviadoPorNome, criadoEm, vigente, false, null, null, null, null, true);
+        }
     }
 
     private final DocumentoRepository documentoRepository;
     private final TipoDocumentoRepository tipoDocumentoRepository;
+    private final ColaboradorRepository colaboradorRepository;
     private final UsuarioRepository usuarioRepository;
     private final ArquivoStorageService arquivoStorageService;
     private final NotificacaoService notificacaoService;
@@ -61,12 +82,14 @@ public class DocumentoService {
 
     public DocumentoService(DocumentoRepository documentoRepository,
             TipoDocumentoRepository tipoDocumentoRepository,
+            ColaboradorRepository colaboradorRepository,
             UsuarioRepository usuarioRepository,
             ArquivoStorageService arquivoStorageService,
             NotificacaoService notificacaoService,
             AuditoriaService auditoriaService) {
         this.documentoRepository = documentoRepository;
         this.tipoDocumentoRepository = tipoDocumentoRepository;
+        this.colaboradorRepository = colaboradorRepository;
         this.usuarioRepository = usuarioRepository;
         this.arquivoStorageService = arquivoStorageService;
         this.notificacaoService = notificacaoService;
@@ -79,11 +102,13 @@ public class DocumentoService {
         List<Documento> todos = empresaId != null
                 ? documentoRepository.findByEmpresaIdOrderByDataValidadeAsc(empresaId)
                 : documentoRepository.findAll();
-        Map<Long, Integer> maiorVersaoPorTipo = calcularMaiorVersaoPorTipo(todos);
+        Map<String, Integer> maiorVersao = calcularMaiorVersaoPorEmpresaETipo(todos);
         LocalDate hoje = LocalDate.now();
+        UsuarioPrincipal atual = TenantContext.usuarioAtual().orElse(null);
         return todos.stream()
+                .filter(d -> atual == null || podeAcessarDocumento(d, atual))
                 .map(d -> paraResposta(d, hoje,
-                        d.getVersao().equals(maiorVersaoPorTipo.get(d.getTipoDocumento().getId()))))
+                        d.getVersao().equals(maiorVersao.get(chaveEmpresaTipo(d)))))
                 .filter(d -> !somenteVigentes || d.vigente())
                 .toList();
     }
@@ -91,6 +116,14 @@ public class DocumentoService {
     @Transactional
     public DocumentoResponse criar(Long tipoDocumentoId, String titulo, String descricao,
             LocalDate dataEmissao, LocalDate dataValidade, Long documentoBaseId, MultipartFile arquivo) {
+        return criar(tipoDocumentoId, titulo, descricao, dataEmissao, dataValidade,
+                documentoBaseId, null, null, null, arquivo);
+    }
+
+    @Transactional
+    public DocumentoResponse criar(Long tipoDocumentoId, String titulo, String descricao,
+            LocalDate dataEmissao, LocalDate dataValidade, Long documentoBaseId,
+            Long colaboradorId, Long medicoId, Boolean requerAssinaturaMedica, MultipartFile arquivo) {
         if (tipoDocumentoId == null) {
             throw new RegraNegocioException("Informe o tipo de documento SST.");
         }
@@ -117,6 +150,25 @@ public class DocumentoService {
                     .orElseThrow(() -> new RecursoNaoEncontradoException("Documento base não encontrado na empresa."));
         }
 
+        Colaborador colab = null;
+        if (colaboradorId != null) {
+            colab = colaboradorRepository.findByIdAndEmpresaId(colaboradorId, empresaId)
+                    .orElseThrow(() -> new RecursoNaoEncontradoException("Colaborador não encontrado na empresa."));
+        }
+
+        boolean sigilo = tipo.isSigiloMedico();
+        if (colab != null && (medicoId != null || Boolean.TRUE.equals(requerAssinaturaMedica)) && !sigilo) {
+            throw new RegraNegocioException(
+                    "Para direcionar documento vinculado ao colaborador para assinatura médica, o tipo de documento deve possuir a definição de sigilo médico habilitada (RNF14).");
+        }
+
+        Usuario medicoResponsavel = null;
+        if (medicoId != null) {
+            medicoResponsavel = usuarioRepository.findByIdAndEmpresaId(medicoId, empresaId)
+                    .orElseThrow(() -> new RecursoNaoEncontradoException("Médico responsável não encontrado na empresa."));
+            AssinaturaMedica.atribuidaA(medicoResponsavel, empresaId);
+        }
+
         Usuario autor = usuarioRepository.findById(TenantContext.exigirUsuario().getId())
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Usuário não encontrado."));
 
@@ -132,6 +184,14 @@ public class DocumentoService {
         d.setEmpresaId(empresaId);
         d.setTipoDocumento(tipo);
         d.setDocumentoBase(docBase);
+        d.setColaborador(colab);
+        d.setMedicoResponsavel(medicoResponsavel);
+        d.setSigiloMedico(sigilo);
+        d.setValidadoSst(true);
+        if (autor.getPerfil() == Perfil.ESPECIALISTA_SST) {
+            d.setValidadoPor(autor);
+            d.setValidadoEm(OffsetDateTime.now());
+        }
         d.setTitulo(titulo.trim());
         d.setDescricao(descricao != null && !descricao.isBlank() ? descricao.trim() : null);
         d.setVersao(proximaVersao);
@@ -143,10 +203,40 @@ public class DocumentoService {
 
         Documento salvo = documentoRepository.save(d);
 
-        auditoriaService.registrar("CRIAR_DOCUMENTO", "documentos", salvo.getId(), empresaId,
-                Map.of("sigla", tipo.getSigla(), "titulo", salvo.getTitulo(),
-                        "versao", salvo.getVersao(), "dataValidade", salvo.getDataValidade().toString(),
-                        "arquivo", pdf.getNome()));
+        Map<String, Object> detalhes = new HashMap<>();
+        detalhes.put("sigla", tipo.getSigla());
+        detalhes.put("titulo", salvo.getTitulo());
+        detalhes.put("versao", salvo.getVersao());
+        detalhes.put("dataValidade", salvo.getDataValidade().toString());
+        detalhes.put("arquivo", pdf.getNome());
+        detalhes.put("sigiloMedico", sigilo);
+        if (colab != null) {
+            detalhes.put("colaboradorId", colab.getId());
+        }
+        auditoriaService.registrar("CRIAR_DOCUMENTO", "documentos", salvo.getId(), empresaId, detalhes);
+
+        if (sigilo) {
+            String tituloSig = "Documento médico sigiloso direcionado: " + salvo.getTitulo();
+            String msgSig = "O documento " + tipo.getSigla() + " (" + salvo.getTitulo()
+                    + ") com sigilo médico foi registrado e direcionado para análise médica.";
+            if (medicoResponsavel != null) {
+                notificacaoService.notificarUsuario(medicoResponsavel,
+                        TipoNotificacao.LAUDO_PENDENTE_ASSINATURA, tituloSig, msgSig, null, salvo, null, null);
+            } else {
+                notificacaoService.notificarPerfisDaEmpresa(empresaId, Set.of(Perfil.MEDICO_TRABALHO),
+                        TipoNotificacao.LAUDO_PENDENTE_ASSINATURA, tituloSig, msgSig, null, salvo, null, null);
+            }
+            return paraResposta(salvo, hoje, true);
+        }
+
+        if (autor.getPerfil() == Perfil.RH_EMPRESA
+                && ("PGR".equalsIgnoreCase(tipo.getSigla()) || "PCMSO".equalsIgnoreCase(tipo.getSigla()))) {
+            String tSst = "Novo " + tipo.getSigla() + " enviado pelo RH para validação";
+            String mSst = "O RH enviou o documento " + tipo.getSigla() + " ('" + salvo.getTitulo()
+                    + "', v" + salvo.getVersao() + ") para validação técnica do Especialista em SST.";
+            notificacaoService.notificarPerfisDaEmpresa(empresaId, Set.of(Perfil.ESPECIALISTA_SST),
+                    TipoNotificacao.PREVENTIVO, tSst, mSst, null, salvo, null, null);
+        }
 
         List<Usuario> responsaveis = usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
                 empresaId, Set.of(Perfil.RH_EMPRESA, Perfil.ESPECIALISTA_SST));
@@ -174,10 +264,66 @@ public class DocumentoService {
         return paraResposta(salvo, hoje, true);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
+    public DocumentoResponse validar(Long id) {
+        Documento d = buscarDoTenant(id);
+        Usuario especialista = usuarioRepository.findById(TenantContext.exigirUsuario().getId())
+                .orElseThrow(() -> new RecursoNaoEncontradoException("Usuário não encontrado."));
+        d.setValidadoSst(true);
+        d.setValidadoPor(especialista);
+        d.setValidadoEm(OffsetDateTime.now());
+        auditoriaService.registrar("VALIDAR_DOCUMENTO", "documentos", d.getId(), d.getEmpresaId(),
+                Map.of("sigla", d.getTipoDocumento().getSigla(), "titulo", d.getTitulo()));
+        LocalDate hoje = LocalDate.now();
+        return paraResposta(d, hoje, true);
+    }
+
+    @Transactional
+    public void excluir(Long id) {
+        Documento d = buscarDoTenant(id);
+        UsuarioPrincipal atual = TenantContext.exigirUsuario();
+        boolean ehMedicoResponsavel = d.isSigiloMedico()
+                && d.getColaborador() != null
+                && d.getMedicoResponsavel() != null
+                && d.getMedicoResponsavel().getId().equals(atual.getId());
+        if (!ehMedicoResponsavel) {
+            throw new AccessDeniedException(
+                    "Somente o Médico do Trabalho responsável pode excluir documentos médicos sigilosos de colaboradores.");
+        }
+        ArquivoPdf arquivo = d.getArquivo();
+        documentoRepository.delete(d);
+        documentoRepository.flush();
+        arquivoStorageService.removerArquivoSeExistir(arquivo);
+        auditoriaService.registrar("EXCLUIR_DOCUMENTO", "documentos", id, d.getEmpresaId(),
+                Map.of("titulo", d.getTitulo(), "sigiloMedico", true));
+    }
+
+    @Transactional
     public ArquivoStorageService.PdfCarregado baixarArquivo(Long id) {
         Documento d = buscarDoTenant(id);
-        return arquivoStorageService.carregarPdf(d.getArquivo());
+        UsuarioPrincipal atual = TenantContext.exigirUsuario();
+        if (!podeAcessarDocumento(d, atual)) {
+            throw new AccessDeniedException(
+                    "Acesso negado: documento protegido por sigilo médico ou fora da sua responsabilidade.");
+        }
+        ArquivoStorageService.PdfCarregado pdf = arquivoStorageService.carregarPdf(d.getArquivo());
+        auditoriaService.registrar("EXPORTAR_DOCUMENTO", "documentos", d.getId(), d.getEmpresaId(),
+                Map.of("titulo", d.getTitulo(), "arquivo", d.getArquivo().getNome()));
+        return pdf;
+    }
+
+    public static boolean podeAcessarDocumento(Documento d, UsuarioPrincipal atual) {
+        if (atual == null) {
+            return false;
+        }
+        Perfil perfil = atual.getPerfil();
+        if (perfil == Perfil.MEDICO_TRABALHO) {
+            return d.getMedicoResponsavel() != null && d.getMedicoResponsavel().getId().equals(atual.getId());
+        }
+        if (perfil == Perfil.RH_EMPRESA || perfil == Perfil.ESPECIALISTA_SST || perfil == Perfil.ADMIN_EMPRESA) {
+            return !d.isSigiloMedico();
+        }
+        return false;
     }
 
     public Documento buscarDoTenant(Long id) {
@@ -199,6 +345,18 @@ public class DocumentoService {
         return mapa;
     }
 
+    public static Map<String, Integer> calcularMaiorVersaoPorEmpresaETipo(List<Documento> docs) {
+        Map<String, Integer> mapa = new HashMap<>();
+        for (Documento d : docs) {
+            mapa.merge(chaveEmpresaTipo(d), d.getVersao(), Math::max);
+        }
+        return mapa;
+    }
+
+    public static String chaveEmpresaTipo(Documento d) {
+        return d.getEmpresaId() + ":" + d.getTipoDocumento().getId();
+    }
+
     public static DocumentoResponse paraResposta(Documento d, LocalDate hoje, boolean vigente) {
         return new DocumentoResponse(
                 d.getId(),
@@ -217,6 +375,12 @@ public class DocumentoService {
                 d.getArquivo() != null ? d.getArquivo().getNome() : null,
                 d.getEnviadoPor() != null ? d.getEnviadoPor().getNome() : null,
                 d.getCriadoEm(),
-                vigente);
+                vigente,
+                d.isSigiloMedico(),
+                d.getColaborador() != null ? d.getColaborador().getId() : null,
+                d.getColaborador() != null ? d.getColaborador().getNome() : null,
+                d.getMedicoResponsavel() != null ? d.getMedicoResponsavel().getId() : null,
+                d.getMedicoResponsavel() != null ? d.getMedicoResponsavel().getNome() : null,
+                d.isValidadoSst());
     }
 }

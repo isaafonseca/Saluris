@@ -41,14 +41,6 @@ public class UsuarioDetailsService implements UserDetailsService {
         return montar(usuario);
     }
 
-    @Transactional(readOnly = true)
-    public UsuarioPrincipal loadDefaultPrincipal() {
-        return usuarioRepository.findByEmailIgnoreCase("admin@saluris.com.br")
-                .or(() -> usuarioRepository.findAll().stream().findFirst())
-                .map(this::montar)
-                .orElse(null);
-    }
-
     private UsuarioPrincipal montar(Usuario usuario) {
         boolean empresaAtiva = usuario.getEmpresaId() == null
                 || empresaRepository.findById(usuario.getEmpresaId()).map(Empresa::isAtiva).orElse(false);

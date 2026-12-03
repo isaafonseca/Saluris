@@ -163,6 +163,21 @@ public class NotificacaoService {
         return true;
     }
 
+    /**
+     * Registra alerta de periodicidade não configurada garantindo idempotência no dia e único alvo (RF33, RF35).
+     */
+    @Transactional
+    public boolean registrarAlertaInconsistenciaExame(Usuario dest, Exame exame, LocalDate hoje,
+            String titulo, String mensagem) {
+        if (notificacaoRepository.existsByUsuarioIdAndExameIdAndTipoAndDataReferencia(
+                dest.getId(), exame.getId(), TipoNotificacao.PERIODICIDADE_NAO_CONFIGURADA, hoje)) {
+            return false;
+        }
+        criarEEnviar(dest, TipoNotificacao.PERIODICIDADE_NAO_CONFIGURADA, null, hoje,
+                titulo, mensagem, exame, null, null, null);
+        return true;
+    }
+
     private void criarEEnviar(Usuario dest, TipoNotificacao tipo, Integer marcoDias, LocalDate dataRef,
             String titulo, String mensagem, Exame exame, Documento documento, Laudo laudo, Colaborador colaborador) {
         Notificacao n = new Notificacao();
