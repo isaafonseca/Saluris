@@ -166,7 +166,8 @@ public class NotificacaoService {
     }
 
     /**
-     * Cria alerta de vencimento para documento garantindo idempotência no dia (RF31).
+     * Cria alerta de vencimento para documento garantindo idempotência no dia (RF31)
+     * e evitando duplicidade de alerta preventivo de 1 mês (marco 30).
      */
     @Transactional
     public boolean registrarAlertaDocumento(Usuario dest, Documento documento, int marcoDias, LocalDate hoje,
@@ -175,8 +176,26 @@ public class NotificacaoService {
                 dest.getId(), documento.getId(), marcoDias, hoje)) {
             return false;
         }
+        if (marcoDias == 30 && notificacaoRepository.existsByUsuarioIdAndDocumentoIdAndMarcoDias(
+                dest.getId(), documento.getId(), 30)) {
+            return false;
+        }
         TipoNotificacao tipo = marcoDias == 0 ? TipoNotificacao.URGENCIA : TipoNotificacao.PREVENTIVO;
         criarEEnviar(dest, tipo, marcoDias, hoje, titulo, mensagem, null, documento, null, null);
+        return true;
+    }
+
+    /**
+     * Registra alerta preventivo de documento na janela de 1 mês caso o destinatário ainda não tenha sido notificado.
+     */
+    @Transactional
+    public boolean registrarAlertaDocumentoUmMesSeNaoNotificado(Usuario dest, Documento documento, LocalDate hoje,
+            String titulo, String mensagem) {
+        if (notificacaoRepository.existsByUsuarioIdAndDocumentoIdAndTipo(
+                dest.getId(), documento.getId(), TipoNotificacao.PREVENTIVO)) {
+            return false;
+        }
+        criarEEnviar(dest, TipoNotificacao.PREVENTIVO, 30, hoje, titulo, mensagem, null, documento, null, null);
         return true;
     }
 

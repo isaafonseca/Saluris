@@ -1,12 +1,11 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   FileText,
   FileCheck2,
   Stethoscope,
-  Upload,
+  Calendar,
   Filter,
   AlertCircle,
-  Link2,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useToast } from '../context/ToastContext';
@@ -15,7 +14,6 @@ import {
   STATUS_VALIDADE_LABELS,
   STATUS_FLUXO_EXAME_LABELS,
   STATUS_LAUDO_LABELS,
-  validatePdfFile,
 } from '../utils/formatters';
 import { Table } from '../components/ui/Table';
 import { Modal } from '../components/ui/Modal';
@@ -32,6 +30,11 @@ import {
   Pagination,
 } from '../components/ui/Common';
 
+function getTodayLocalIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export function ConsultaRhPage() {
   const toast = useToast();
 
@@ -39,7 +42,6 @@ export function ConsultaRhPage() {
   const [documentos, setDocumentos] = useState([]);
   const [laudos, setLaudos] = useState([]);
   const [exames, setExames] = useState([]);
-  const [tiposDoc, setTiposDoc] = useState([]);
   const [tiposExame, setTiposExame] = useState([]);
   const [colaboradores, setColaboradores] = useState([]);
 
@@ -58,28 +60,23 @@ export function ConsultaRhPage() {
 
   const [loading, setLoading] = useState(false);
 
-  // Modal upload documento (PGR / PCMSO / gerais)
-  const [uploadModal, setUploadModal] = useState(false);
-  const [docForm, setDocForm] = useState({
-    tipoDocumentoId: '',
-    titulo: '',
-    descricao: '',
-    dataEmissao: '',
-    dataValidade: '',
-    documentoBaseId: '',
-    arquivo: null,
+  // Modal Agendar Exame
+  const [agendarModal, setAgendarModal] = useState({ open: false, exame: null });
+  const [agendarForm, setAgendarForm] = useState({
+    dataAgendada: '',
+    localClinica: '',
+    observacoes: '',
   });
-  const [uploadError, setUploadError] = useState('');
+  const [agendarErrors, setAgendarErrors] = useState({});
+  const [agendarMsg, setAgendarMsg] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     Promise.all([
-      api.get('/tipos-documento', { ativos: true }),
       api.get('/tipos-exame', { ativos: true }),
       api.get('/colaboradores', { page: 0, size: 200 }),
     ])
-      .then(([td, te, col]) => {
-        setTiposDoc((Array.isArray(td) ? td : []).filter((d) => !d.sigiloMedico));
+      .then(([te, col]) => {
         setTiposExame(Array.isArray(te) ? te : []);
         setColaboradores(col?.content || []);
       })
@@ -128,65 +125,45 @@ export function ConsultaRhPage() {
     loadDados();
   }, [loadDados]);
 
-  const pgrVigente = useMemo(
-    () =>
-      documentos.find(
-        (d) => d.vigente && (d.tipoDocumentoSigla || '').toUpperCase() === 'PGR'
-      ),
-    [documentos]
-  );
-
-  const selectedTipoDoc = useMemo(
-    () => tiposDoc.find((t) => String(t.id) === String(docForm.tipoDocumentoId)),
-    [tiposDoc, docForm.tipoDocumentoId]
-  );
-
-  const openUploadModal = () => {
-    const today = new Date().toISOString().slice(0, 10);
-    const defaultTipo = tiposDoc[0];
-    setDocForm({
-      tipoDocumentoId: defaultTipo ? String(defaultTipo.id) : '',
-      titulo: '',
-      descricao: '',
-      dataEmissao: today,
-      dataValidade: '',
-      documentoBaseId:
-        (defaultTipo?.sigla || '').toUpperCase() === 'PCMSO' && pgrVigente
-          ? String(pgrVigente.id)
-          : '',
-      arquivo: null,
+  const openAgendar = (exame) => {
+    setAgendarModal({ open: true, exame });
+    setAgendarForm({
+      dataAgendada: exame.dataAgendada || '',
+      localClinica: exame.localClinica || '',
+      observacoes: exame.observacoes || '',
     });
-    setUploadError('');
-    setUploadModal(true);
+    setAgendarErrors({});
+    setAgendarMsg('');
   };
 
-  const handleUploadSubmit = async (e) => {
+  const handleAgendarSubmit = async (e) => {
     e.preventDefault();
-    setUploadError('');
-    const pdfErr = validatePdfFile(docForm.arquivo);
-    if (pdfErr) {
-      setUploadError(pdfErr);
+    setAgendarErrors({});
+    setAgendarMsg('');
+
+    const today = getTodayLocalIso();
+    if (!agendarForm.dataAgendada || agendarForm.dataAgendada <= today) {
+      setAgendarErrors({ dataAgendada: 'A data agendada deve ser futura.' });
       return;
     }
+    if (!agendarForm.localClinica.trim()) {
+      setAgendarErrors({ localClinica: 'Informe o local ou clínica.' });
+      return;
+    }
+
     setSaving(true);
     try {
-      await api.upload(
-        '/documentos',
-        {
-          tipoDocumentoId: docForm.tipoDocumentoId,
-          titulo: docForm.titulo.trim(),
-          descricao: docForm.descricao.trim() || undefined,
-          dataEmissao: docForm.dataEmissao || undefined,
-          dataValidade: docForm.dataValidade || undefined,
-          documentoBaseId: docForm.documentoBaseId || undefined,
-        },
-        docForm.arquivo
-      );
-      toast.success('Documento SST enviado com sucesso!');
-      setUploadModal(false);
+      await api.post(`/exames/${agendarModal.exame.id}/agendar`, {
+        dataAgendada: agendarForm.dataAgendada,
+        localClinica: agendarForm.localClinica.trim(),
+        observacoes: agendarForm.observacoes.trim() || null,
+      });
+      toast.success('Exame agendado com sucesso!');
+      setAgendarModal({ open: false, exame: null });
       loadDados();
     } catch (err) {
-      setUploadError(err.detail || 'Erro ao enviar documento.');
+      setAgendarMsg(err.detail || 'Erro ao agendar exame.');
+      if (err.erros) setAgendarErrors(err.erros);
     } finally {
       setSaving(false);
     }
@@ -331,23 +308,59 @@ export function ConsultaRhPage() {
       ),
     },
     {
-      header: 'Arquivo',
-      render: (ex) =>
-        ex.possuiArquivo ? (
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() =>
-              api
-                .openPdfInNewTab(`/exames/${ex.id}/arquivo`)
-                .catch((err) => toast.error(err.detail || 'Erro ao abrir PDF.'))
-            }
-          >
-            <FileText size={14} /> PDF
-          </button>
-        ) : (
-          <span className="text-muted">—</span>
-        ),
+      header: 'Ações',
+      render: (ex) => {
+        const aguardaJanela =
+          (ex.statusFluxo === 'PENDENTE' || ex.statusFluxo === 'AGENDADO') && !ex.podeAgendar;
+        return (
+          <div className="table-actions">
+            {ex.possuiArquivo && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() =>
+                  api
+                    .openPdfInNewTab(`/exames/${ex.id}/arquivo`)
+                    .catch((err) => toast.error(err.detail || 'Erro ao abrir PDF.'))
+                }
+              >
+                <FileText size={14} /> PDF
+              </button>
+            )}
+            {ex.podeAgendar ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => openAgendar(ex)}
+              >
+                <Calendar size={14} /> {ex.statusFluxo === 'AGENDADO' ? 'Reagendar' : 'Agendar'}
+              </button>
+            ) : aguardaJanela ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled
+                  title={
+                    ex.dataLiberacaoAgendamento
+                      ? `O agendamento será liberado em ${formatDate(ex.dataLiberacaoAgendamento)} (1 mês antes do vencimento)`
+                      : 'Agendamento liberado apenas quando faltar 1 mês para o vencimento'
+                  }
+                >
+                  <Calendar size={14} /> Agendar
+                </button>
+                {ex.dataLiberacaoAgendamento && (
+                  <span className="text-xs text-muted">
+                    Libera em {formatDate(ex.dataLiberacaoAgendamento)}
+                  </span>
+                )}
+              </div>
+            ) : (
+              !ex.possuiArquivo && <span className="text-muted">—</span>
+            )}
+          </div>
+        );
+      },
     },
   ];
 
@@ -360,9 +373,6 @@ export function ConsultaRhPage() {
             Consulte vencimentos e históricos de documentos SST, laudos e exames vinculados à empresa cliente e aos colaboradores.
           </p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={openUploadModal}>
-          <Upload size={16} /> Enviar Documento SST
-        </button>
       </div>
 
       <div className="tabs-bar">
@@ -571,109 +581,74 @@ export function ConsultaRhPage() {
         )}
       </div>
 
-      {/* Modal Enviar Documento (PGR/PCMSO/etc.) */}
+      {/* Modal Agendar Exame */}
       <Modal
-        isOpen={uploadModal}
-        onClose={() => setUploadModal(false)}
-        title="Enviar Documento SST"
-        size="lg"
+        isOpen={agendarModal.open}
+        onClose={() => setAgendarModal({ open: false, exame: null })}
+        title={`Agendar Exame — ${agendarModal.exame?.colaboradorNome || ''}`}
         footer={
           <>
-            <button type="button" className="btn btn-secondary" onClick={() => setUploadModal(false)}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setAgendarModal({ open: false, exame: null })}
+              disabled={saving}
+            >
               Cancelar
             </button>
-            <button type="submit" form="rh-doc-form" className="btn btn-primary" disabled={saving}>
-              {saving ? 'Enviando...' : 'Salvar Documento'}
+            <button type="submit" form="rh-agendar-form" className="btn btn-primary" disabled={saving}>
+              {saving ? 'Salvando...' : 'Agendar Exame'}
             </button>
           </>
         }
       >
-        {uploadError && (
+        {agendarMsg && (
           <div className="alert alert-danger" style={{ marginBottom: '1rem' }}>
             <AlertCircle size={18} />
-            <span>{uploadError}</span>
+            <span>{agendarMsg}</span>
           </div>
         )}
-        <form id="rh-doc-form" onSubmit={handleUploadSubmit}>
-          <FormField label="Tipo de Documento SST" required>
-            <select
+        <p className="text-sm text-muted" style={{ marginBottom: '1rem' }}>
+          Exame: <strong>{agendarModal.exame?.tipoExameNome}</strong> • Vencimento:{' '}
+          <strong>{formatDate(agendarModal.exame?.dataVencimento)}</strong>
+        </p>
+        <form id="rh-agendar-form" onSubmit={handleAgendarSubmit}>
+          <FormField
+            label="Data Agendada (deve ser futura)"
+            required
+            error={agendarErrors.dataAgendada}
+          >
+            <input
+              type="date"
               className="form-control"
-              value={docForm.tipoDocumentoId}
-              onChange={(e) => {
-                const nextId = e.target.value;
-                const obj = tiposDoc.find((t) => String(t.id) === String(nextId));
-                const isPcmso = (obj?.sigla || '').toUpperCase() === 'PCMSO';
-                setDocForm((prev) => ({
-                  ...prev,
-                  tipoDocumentoId: nextId,
-                  documentoBaseId: isPcmso && pgrVigente ? String(pgrVigente.id) : '',
-                }));
-              }}
+              value={agendarForm.dataAgendada}
+              onChange={(e) => setAgendarForm({ ...agendarForm, dataAgendada: e.target.value })}
               required
-            >
-              <option value="">-- Selecione --</option>
-              {tiposDoc.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.sigla ? `${t.sigla} - ${t.nome}` : t.nome}
-                </option>
-              ))}
-            </select>
+            />
           </FormField>
 
-          {(selectedTipoDoc?.sigla || '').toUpperCase() === 'PCMSO' && pgrVigente && (
-            <div className="alert alert-info" style={{ marginBottom: '1rem' }}>
-              <Link2 size={16} />
-              <span>
-                PGR vigente detectado (<strong>{pgrVigente.titulo}</strong>) e vinculado automaticamente como documento base.
-              </span>
-            </div>
-          )}
-
-          <FormField label="Título" required>
+          <FormField
+            label="Local / Clínica Ocupacional"
+            required
+            error={agendarErrors.localClinica}
+          >
             <input
               type="text"
               className="form-control"
-              value={docForm.titulo}
-              onChange={(e) => setDocForm({ ...docForm, titulo: e.target.value })}
+              placeholder="Informe a clínica onde o colaborador fará o exame"
+              value={agendarForm.localClinica}
+              onChange={(e) => setAgendarForm({ ...agendarForm, localClinica: e.target.value })}
               required
             />
           </FormField>
 
-          <FormField label="Descrição">
+          <FormField label="Observações" error={agendarErrors.observacoes}>
             <textarea
-              rows={2}
               className="form-control"
-              value={docForm.descricao}
-              onChange={(e) => setDocForm({ ...docForm, descricao: e.target.value })}
-            />
-          </FormField>
-
-          <div className="form-row-2">
-            <FormField label="Data de Emissão">
-              <input
-                type="date"
-                className="form-control"
-                value={docForm.dataEmissao}
-                onChange={(e) => setDocForm({ ...docForm, dataEmissao: e.target.value })}
-              />
-            </FormField>
-            <FormField label="Data de Validade (opcional)">
-              <input
-                type="date"
-                className="form-control"
-                value={docForm.dataValidade}
-                onChange={(e) => setDocForm({ ...docForm, dataValidade: e.target.value })}
-              />
-            </FormField>
-          </div>
-
-          <FormField label="Arquivo PDF" required>
-            <input
-              type="file"
-              accept="application/pdf,.pdf"
-              className="form-control"
-              onChange={(e) => setDocForm({ ...docForm, arquivo: e.target.files?.[0] || null })}
-              required
+              rows={3}
+              placeholder="Instruções de preparo, endereço ou horário..."
+              value={agendarForm.observacoes}
+              onChange={(e) => setAgendarForm({ ...agendarForm, observacoes: e.target.value })}
             />
           </FormField>
         </form>

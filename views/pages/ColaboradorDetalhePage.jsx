@@ -24,6 +24,11 @@ import { Modal } from '../components/ui/Modal';
 import { Badge, ValidadeBadge, FluxoExameBadge } from '../components/ui/Badge';
 import { FormField, Loading } from '../components/ui/Common';
 
+function getTodayLocalIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export function ColaboradorDetalhePage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -87,7 +92,7 @@ export function ColaboradorDetalhePage() {
     setAgendarErrors({});
     setAgendarMsg('');
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getTodayLocalIso();
     if (!agendarForm.dataAgendada || agendarForm.dataAgendada <= today) {
       setAgendarErrors({ dataAgendada: 'A data de agendamento deve ser futura.' });
       return;
@@ -116,7 +121,7 @@ export function ColaboradorDetalhePage() {
   };
 
   const openResultado = (exame) => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getTodayLocalIso();
     setResultadoModal({ open: true, exame });
     setResultadoForm({
       dataRealizacao: exame.dataRealizacao || today,
@@ -266,20 +271,47 @@ export function ColaboradorDetalhePage() {
           )}
           {isRh && ex.statusFluxo !== 'HOMOLOGADO' && (
             <>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => openAgendar(ex)}
-              >
-                <Calendar size={14} /> Agendar
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => openResultado(ex)}
-              >
-                <Upload size={14} /> Resultado
-              </button>
+              {ex.podeAgendar ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => openAgendar(ex)}
+                >
+                  <Calendar size={14} /> {ex.statusFluxo === 'AGENDADO' ? 'Reagendar' : 'Agendar'}
+                </button>
+              ) : (ex.statusFluxo === 'PENDENTE' || ex.statusFluxo === 'AGENDADO') ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled
+                    title={
+                      ex.dataLiberacaoAgendamento
+                        ? `O agendamento será liberado em ${formatDate(ex.dataLiberacaoAgendamento)} (1 mês antes do vencimento)`
+                        : 'Agendamento liberado apenas quando faltar 1 mês para o vencimento'
+                    }
+                  >
+                    <Calendar size={14} /> Agendar
+                  </button>
+                  {ex.dataLiberacaoAgendamento && (
+                    <span className="text-xs text-muted">
+                      Libera em {formatDate(ex.dataLiberacaoAgendamento)}
+                    </span>
+                  )}
+                </div>
+              ) : null}
+              {(ex.statusFluxo === 'AGENDADO' ||
+                ex.statusFluxo === 'REALIZADO' ||
+                ex.statusFluxo === 'REVISADO_PENDENTE' ||
+                (ex.statusFluxo === 'PENDENTE' && ex.podeAgendar)) && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => openResultado(ex)}
+                >
+                  <Upload size={14} /> Resultado
+                </button>
+              )}
             </>
           )}
         </div>

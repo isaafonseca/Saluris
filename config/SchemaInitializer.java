@@ -60,6 +60,8 @@ public class SchemaInitializer implements ApplicationRunner {
                     executarScript(conn, "db/03_nr_seed.sql");
                 }
             }
+            log.info("Verificando massa de dados de teste (04_seed_empresa_teste.sql)...");
+            executarScript(conn, "db/04_seed_empresa_teste.sql");
         }
     }
 

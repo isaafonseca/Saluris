@@ -44,7 +44,7 @@ public class DocumentoController {
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize(Perfis.ESPECIALISTA_OU_RH)
+    @PreAuthorize(Perfis.ESPECIALISTA)
     public DocumentoService.DocumentoResponse criar(
             @RequestParam Long tipoDocumentoId,
             @RequestParam String titulo,

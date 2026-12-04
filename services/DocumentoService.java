@@ -287,21 +287,30 @@ public class DocumentoService {
                     empresaSstId, Set.of(Perfil.ESPECIALISTA_SST)));
         }
 
+        String empresaNome = empresaRepository.findById(empresaId)
+                .map(emp -> emp.getNomeFantasia() != null && !emp.getNomeFantasia().isBlank()
+                        ? emp.getNomeFantasia()
+                        : emp.getRazaoSocial())
+                .orElse("Empresa #" + empresaId);
+
         if (statusVal == StatusValidade.VENCIDO) {
-            String t = "Documento SST cadastrado já vencido: " + tipo.getSigla() + " - " + salvo.getTitulo();
+            String t = "Documento SST cadastrado já vencido: " + tipo.getSigla() + " (" + empresaNome + ")";
             String msg = "O documento " + tipo.getSigla() + " (" + salvo.getTitulo()
-                    + ", versão " + salvo.getVersao() + ") foi registrado com data de validade "
-                    + salvo.getDataValidade() + ", encontrando-se vencido.";
+                    + ", versão " + salvo.getVersao() + ") da empresa " + empresaNome
+                    + " foi registrado com data de validade " + salvo.getDataValidade() + ", encontrando-se vencido.";
             for (Usuario resp : responsaveis) {
                 notificacaoService.registrarAlertaDocumento(resp, salvo, 0, hoje, t, msg);
             }
-        } else if (statusVal == StatusValidade.PROXIMO_VENCIMENTO) {
-            // RF12: dispara alerta preventivo imediato caso já nasça dentro da janela de aviso (<= 30 dias)
+        } else if (statusVal == StatusValidade.PROXIMO_VENCIMENTO
+                || ValidadeCalculator.dentroDeUmMes(validadeFinal, hoje)) {
+            // RF12: dispara alerta preventivo imediato caso já nasça dentro da janela de 1 mês
             long dias = ValidadeCalculator.diasParaVencer(validadeFinal, hoje);
             int marco = dias <= 7 ? 7 : (dias <= 14 ? 14 : (dias <= 15 ? 15 : 30));
-            String t = "Alerta (" + dias + " dia(s)) - Documento SST próximo do vencimento: " + tipo.getSigla();
+            String t = "Alerta (" + (marco == 30 ? "1 mês" : dias + " dia(s)")
+                    + ") - Documento SST próximo do vencimento: " + tipo.getSigla() + " (" + empresaNome + ")";
             String msg = "O documento " + tipo.getSigla() + " (" + salvo.getTitulo() + ", v" + salvo.getVersao()
-                    + ") vencerá em " + salvo.getDataValidade() + " (faltam " + dias + " dia(s)).";
+                    + ") da empresa " + empresaNome + " vencerá em " + salvo.getDataValidade()
+                    + " (faltam " + dias + " dia(s)).";
             for (Usuario resp : responsaveis) {
                 notificacaoService.registrarAlertaDocumento(resp, salvo, marco, hoje, t, msg);
             }

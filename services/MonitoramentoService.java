@@ -2,6 +2,7 @@ package br.com.saluris.service;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -9,11 +10,16 @@ import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import br.com.saluris.domain.entity.Documento;
+import br.com.saluris.domain.entity.Empresa;
 import br.com.saluris.domain.entity.Exame;
 import br.com.saluris.domain.entity.MatrizExame;
 import br.com.saluris.domain.entity.Usuario;
@@ -51,6 +57,7 @@ public class MonitoramentoService {
     private final UsuarioRepository usuarioRepository;
     private final NotificacaoService notificacaoService;
     private final AuditoriaService auditoriaService;
+    private final PlatformTransactionManager transactionManager;
 
     public MonitoramentoService(ExameRepository exameRepository,
             DocumentoRepository documentoRepository,
@@ -58,7 +65,8 @@ public class MonitoramentoService {
             MatrizExameRepository matrizRepository,
             UsuarioRepository usuarioRepository,
             NotificacaoService notificacaoService,
-            AuditoriaService auditoriaService) {
+            AuditoriaService auditoriaService,
+            PlatformTransactionManager transactionManager) {
         this.exameRepository = exameRepository;
         this.documentoRepository = documentoRepository;
         this.empresaRepository = empresaRepository;
@@ -66,6 +74,20 @@ public class MonitoramentoService {
         this.usuarioRepository = usuarioRepository;
         this.notificacaoService = notificacaoService;
         this.auditoriaService = auditoriaService;
+        this.transactionManager = transactionManager;
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void executarAoIniciarAplicacao() {
+        try {
+            TransactionTemplate tx = new TransactionTemplate(transactionManager);
+            tx.executeWithoutResult(status -> {
+                ResultadoMonitoramentoResponse res = executarAgora();
+                log.info("Monitoramento inicial de prazos concluído: {}", res);
+            });
+        } catch (Exception e) {
+            log.warn("Não foi possível executar o monitoramento inicial de prazos: {}", e.getMessage());
+        }
     }
 
     @Scheduled(cron = "0 0 0 * * *", zone = "America/Sao_Paulo")
@@ -187,6 +209,7 @@ public class MonitoramentoService {
         }
 
         List<Documento> todosDocs = documentoRepository.findAll();
+        Map<Long, String> nomesEmpresas = new HashMap<>();
         Map<String, Integer> maiorVersaoPorEmpresaTipo = todosDocs.stream()
                 .collect(Collectors.toMap(
                         d -> d.getEmpresaId() + ":" + d.getTipoDocumento().getId(),
@@ -213,17 +236,12 @@ public class MonitoramentoService {
                     continue;
                 }
                 Integer marco = ValidadeCalculator.marcoAlertaHoje(d.getDataValidade(), hoje);
-                if (marco != null) {
+                boolean dentroUmMes = !d.getDataValidade().isBefore(hoje)
+                        && ValidadeCalculator.dentroDeUmMes(d.getDataValidade(), hoje);
+                if (marco != null || dentroUmMes) {
                     long dias = ValidadeCalculator.diasParaVencer(d.getDataValidade(), hoje);
                     String sigla = d.getTipoDocumento().getSigla();
-                    String titulo = marco == 0
-                            ? "URGENTE - Documento SST vencido: " + sigla + " - " + d.getTitulo()
-                            : "Alerta (" + marco + " dias) - Documento SST próximo do vencimento: " + sigla;
-                    String msg = marco == 0
-                            ? "O documento " + sigla + " (" + d.getTitulo() + ", v" + d.getVersao()
-                                    + ") venceu em " + d.getDataValidade() + " (" + (-dias) + " dia(s) em atraso)."
-                            : "O documento " + sigla + " (" + d.getTitulo() + ", v" + d.getVersao()
-                                    + ") vencerá em " + d.getDataValidade() + " (faltam " + marco + " dias).";
+                    String nomeEmpresa = resolverNomeEmpresa(d.getEmpresaId(), nomesEmpresas);
 
                     Long empresaSstId = resolverEmpresaSst(d.getEmpresaId());
                     List<Usuario> responsaveis;
@@ -243,14 +261,39 @@ public class MonitoramentoService {
                             responsaveis.addAll(usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
                                     empresaSstId, Set.of(Perfil.ESPECIALISTA_SST)));
                         }
-                        if (marco == 0 || marco <= 7) {
+                        if (marco != null && (marco == 0 || marco <= 7)) {
                             responsaveis.addAll(usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
                                     empresaSstId, Set.of(Perfil.ADMIN_EMPRESA)));
                         }
                     }
-                    for (Usuario u : responsaveis) {
-                        if (notificacaoService.registrarAlertaDocumento(u, d, marco, hoje, titulo, msg)) {
-                            notificacoesCriadas++;
+
+                    if (marco != null) {
+                        String titulo = marco == 0
+                                ? "URGENTE - Documento SST vencido: " + sigla + " (" + nomeEmpresa + ")"
+                                : "Alerta (" + (marco == 30 ? "1 mês" : dias + " dias")
+                                        + ") - Documento SST próximo do vencimento: " + sigla + " (" + nomeEmpresa + ")";
+                        String msg = marco == 0
+                                ? "O documento " + sigla + " (" + d.getTitulo() + ", v" + d.getVersao()
+                                        + ") da empresa " + nomeEmpresa + " venceu em " + d.getDataValidade()
+                                        + " (" + (-dias) + " dia(s) em atraso)."
+                                : "O documento " + sigla + " (" + d.getTitulo() + ", v" + d.getVersao()
+                                        + ") da empresa " + nomeEmpresa + " vencerá em " + d.getDataValidade()
+                                        + " (faltam " + dias + " dia(s)).";
+                        for (Usuario u : responsaveis) {
+                            if (notificacaoService.registrarAlertaDocumento(u, d, marco, hoje, titulo, msg)) {
+                                notificacoesCriadas++;
+                            }
+                        }
+                    } else {
+                        String titulo = "Alerta (1 mês) - Documento SST próximo do vencimento: "
+                                + sigla + " (" + nomeEmpresa + ")";
+                        String msg = "O documento " + sigla + " (" + d.getTitulo() + ", v" + d.getVersao()
+                                + ") da empresa " + nomeEmpresa + " vencerá em " + d.getDataValidade()
+                                + " (faltam " + dias + " dia(s)).";
+                        for (Usuario u : responsaveis) {
+                            if (notificacaoService.registrarAlertaDocumentoUmMesSeNaoNotificado(u, d, hoje, titulo, msg)) {
+                                notificacoesCriadas++;
+                            }
                         }
                     }
                 }
@@ -270,5 +313,13 @@ public class MonitoramentoService {
     private Long resolverEmpresaSst(Long empresaClienteId) {
         Long sstId = empresaRepository.findEmpresaSstIdById(empresaClienteId);
         return sstId != null ? sstId : empresaClienteId;
+    }
+
+    private String resolverNomeEmpresa(Long empresaId, Map<Long, String> cache) {
+        return cache.computeIfAbsent(empresaId, id -> empresaRepository.findById(id)
+                .map(Empresa::getNomeFantasia)
+                .filter(n -> n != null && !n.isBlank())
+                .or(() -> empresaRepository.findById(id).map(Empresa::getRazaoSocial))
+                .orElse("Empresa #" + id));
     }
 }

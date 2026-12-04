@@ -81,7 +81,21 @@ public class ExameService {
             String crmAssinatura,
             String crmUfAssinatura,
             OffsetDateTime assinadoEm,
-            String justificativaRecusa) {
+            String justificativaRecusa,
+            boolean podeAgendar,
+            LocalDate dataLiberacaoAgendamento) {
+
+        public ExameResponse(Long id, Long colaboradorId, String colaboradorNome, Long tipoExameId,
+                String tipoExameNome, Integer periodicidadeMeses, LocalDate dataAgendada, String localClinica,
+                String observacoes, LocalDate dataRealizacao, LocalDate dataVencimento, long diasParaVencer,
+                StatusValidade statusValidade, StatusFluxoExame statusFluxo, boolean possuiArquivo,
+                String medicoNome, String crmAssinatura, String crmUfAssinatura, OffsetDateTime assinadoEm,
+                String justificativaRecusa) {
+            this(id, colaboradorId, colaboradorNome, tipoExameId, tipoExameNome, periodicidadeMeses, dataAgendada,
+                    localClinica, observacoes, dataRealizacao, dataVencimento, diasParaVencer, statusValidade,
+                    statusFluxo, possuiArquivo, medicoNome, crmAssinatura, crmUfAssinatura, assinadoEm,
+                    justificativaRecusa, false, ValidadeCalculator.inicioJanelaUmMes(dataVencimento));
+        }
     }
 
     private final ExameRepository exameRepository;
@@ -134,6 +148,12 @@ public class ExameService {
         }
 
         LocalDate hoje = LocalDate.now();
+        if (!ValidadeCalculator.dentroDeUmMes(exame.getDataVencimento(), hoje)) {
+            LocalDate liberacao = ValidadeCalculator.inicioJanelaUmMes(exame.getDataVencimento());
+            throw new RegraNegocioException(
+                    "O agendamento só é permitido quando faltar 1 mês ou menos para o vencimento do exame (liberado a partir de "
+                            + liberacao + ").");
+        }
         // RF22: PGR e PCMSO vigentes são obrigatórios antes de qualquer agendamento ocupacional
         validarDocumentosBaseVigentes(exame.getEmpresaId(), hoje);
 
@@ -190,15 +210,15 @@ public class ExameService {
         boolean pcmsoVigente = possuiDocumentoSiglaVigente(docs, "PCMSO", hoje);
         if (!pgrVigente && !pcmsoVigente) {
             throw new RegraNegocioException(
-                    "Agendamento bloqueado: é obrigatório realizar o upload e manter vigentes os documentos PGR e PCMSO da empresa antes de agendar procedimentos ocupacionais.");
+                    "Agendamento bloqueado: a empresa deve possuir PGR e PCMSO vigentes disponibilizados pela equipe de SST antes de agendar procedimentos ocupacionais.");
         }
         if (!pgrVigente) {
             throw new RegraNegocioException(
-                    "Agendamento bloqueado: é obrigatório realizar o upload ou atualização do PGR vigente da empresa antes de agendar procedimentos ocupacionais.");
+                    "Agendamento bloqueado: a empresa deve possuir PGR vigente disponibilizado pela equipe de SST antes de agendar procedimentos ocupacionais.");
         }
         if (!pcmsoVigente) {
             throw new RegraNegocioException(
-                    "Agendamento bloqueado: é obrigatório realizar o upload ou atualização do PCMSO vigente da empresa antes de agendar procedimentos ocupacionais.");
+                    "Agendamento bloqueado: a empresa deve possuir PCMSO vigente disponibilizado pela equipe de SST antes de agendar procedimentos ocupacionais.");
         }
     }
 
@@ -350,6 +370,12 @@ public class ExameService {
     public static ExameResponse paraResposta(Exame e, LocalDate hoje) {
         AssinaturaMedica a = e.getAssinatura();
         String medicoNome = a != null && a.getMedico() != null ? a.getMedico().getNome() : null;
+        LocalDate dataLiberacao = ValidadeCalculator.inicioJanelaUmMes(e.getDataVencimento());
+        boolean statusPermiteAgendar = e.getStatusFluxo() == StatusFluxoExame.PENDENTE
+                || e.getStatusFluxo() == StatusFluxoExame.AGENDADO;
+        boolean colabAtivo = e.getColaborador() == null || e.getColaborador().isAtivo();
+        boolean podeAgendar = statusPermiteAgendar && colabAtivo
+                && ValidadeCalculator.dentroDeUmMes(e.getDataVencimento(), hoje);
         return new ExameResponse(
                 e.getId(),
                 e.getColaborador().getId(),
@@ -370,6 +396,8 @@ public class ExameService {
                 a != null ? a.getCrmAssinatura() : null,
                 a != null ? a.getCrmUfAssinatura() : null,
                 a != null ? a.getAssinadoEm() : null,
-                a != null ? a.getJustificativaRecusa() : null);
+                a != null ? a.getJustificativaRecusa() : null,
+                podeAgendar,
+                dataLiberacao);
     }
 }

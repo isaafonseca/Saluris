@@ -30,6 +30,10 @@ public interface NotificacaoRepository extends JpaRepository<Notificacao, Long> 
     boolean existsByUsuarioIdAndDocumentoIdAndMarcoDiasAndDataReferencia(Long usuarioId, Long documentoId,
             Integer marcoDias, LocalDate dataReferencia);
 
+    boolean existsByUsuarioIdAndDocumentoIdAndMarcoDias(Long usuarioId, Long documentoId, Integer marcoDias);
+
+    boolean existsByUsuarioIdAndDocumentoIdAndTipo(Long usuarioId, Long documentoId, TipoNotificacao tipo);
+
     @Modifying
     @Query("UPDATE Notificacao n SET n.lida = true, n.lidaEm = :agora WHERE n.usuario.id = :usuarioId AND n.lida = false")
     int marcarTodasComoLidas(@Param("usuarioId") Long usuarioId, @Param("agora") java.time.OffsetDateTime agora);

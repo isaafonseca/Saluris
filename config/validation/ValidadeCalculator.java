@@ -18,6 +18,17 @@ public final class ValidadeCalculator {
         return ChronoUnit.DAYS.between(hoje, dataVencimento);
     }
 
+    /** Data a partir da qual falta 1 mês para o vencimento. */
+    public static LocalDate inicioJanelaUmMes(LocalDate dataVencimento) {
+        return dataVencimento != null ? dataVencimento.minusMonths(1) : null;
+    }
+
+    /** Retorna true quando hoje já está a 1 mês ou menos do vencimento (incluindo já vencidos). */
+    public static boolean dentroDeUmMes(LocalDate dataVencimento, LocalDate hoje) {
+        LocalDate inicio = inicioJanelaUmMes(dataVencimento);
+        return inicio != null && hoje != null && !hoje.isBefore(inicio);
+    }
+
     public static StatusValidade classificar(LocalDate dataVencimento, LocalDate hoje) {
         long dias = diasParaVencer(dataVencimento, hoje);
         if (dias < 0) {

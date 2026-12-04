@@ -28,6 +28,11 @@ import {
   EmptyState,
 } from '../components/ui/Common';
 
+function getTodayLocalIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export function ExamesPage() {
   const { isAdmin, isRh } = useAuth();
   const { activeEmpresaId } = useEmpresa();
@@ -47,7 +52,13 @@ export function ExamesPage() {
   const [incluirHistorico, setIncluirHistorico] = useState(false);
 
   // Modal Agendar
-  const [agendarModal, setAgendarModal] = useState({ open: false, exame: null });
+  const [agendarModal, setAgendarModal] = useState({
+    open: false,
+    exame: null,
+    modoSelecao: false,
+    opcoes: [],
+    loadingOpcoes: false,
+  });
   const [agendarForm, setAgendarForm] = useState({
     dataAgendada: '',
     localClinica: '',
@@ -108,8 +119,24 @@ export function ExamesPage() {
     loadExames();
   }, [loadExames]);
 
+  const closeAgendarModal = () => {
+    setAgendarModal({
+      open: false,
+      exame: null,
+      modoSelecao: false,
+      opcoes: [],
+      loadingOpcoes: false,
+    });
+  };
+
   const openAgendar = (exame) => {
-    setAgendarModal({ open: true, exame });
+    setAgendarModal({
+      open: true,
+      exame,
+      modoSelecao: false,
+      opcoes: [],
+      loadingOpcoes: false,
+    });
     setAgendarForm({
       dataAgendada: exame.dataAgendada || '',
       localClinica: exame.localClinica || '',
@@ -119,12 +146,56 @@ export function ExamesPage() {
     setAgendarMsg('');
   };
 
+  const openAgendarSelecao = async () => {
+    setAgendarModal({
+      open: true,
+      exame: null,
+      modoSelecao: true,
+      opcoes: [],
+      loadingOpcoes: true,
+    });
+    setAgendarForm({ dataAgendada: '', localClinica: '', observacoes: '' });
+    setAgendarErrors({});
+    setAgendarMsg('');
+    try {
+      const res = await api.get('/exames', {
+        incluirHistorico: false,
+        page: 0,
+        size: 100,
+      });
+      const liberados = (res?.content || []).filter((ex) => ex.podeAgendar);
+      const primeiro = liberados[0] || null;
+      setAgendarModal({
+        open: true,
+        exame: primeiro,
+        modoSelecao: true,
+        opcoes: liberados,
+        loadingOpcoes: false,
+      });
+      if (primeiro) {
+        setAgendarForm({
+          dataAgendada: primeiro.dataAgendada || '',
+          localClinica: primeiro.localClinica || '',
+          observacoes: primeiro.observacoes || '',
+        });
+      }
+    } catch (err) {
+      setAgendarModal((prev) => ({ ...prev, loadingOpcoes: false }));
+      setAgendarMsg(err.detail || 'Erro ao carregar exames disponíveis para agendamento.');
+    }
+  };
+
   const handleAgendarSubmit = async (e) => {
     e.preventDefault();
     setAgendarErrors({});
     setAgendarMsg('');
 
-    const today = new Date().toISOString().slice(0, 10);
+    if (!agendarModal.exame) {
+      setAgendarMsg('Selecione um exame liberado para agendamento.');
+      return;
+    }
+
+    const today = getTodayLocalIso();
     if (!agendarForm.dataAgendada || agendarForm.dataAgendada <= today) {
       setAgendarErrors({ dataAgendada: 'A data agendada deve ser futura.' });
       return;
@@ -142,7 +213,7 @@ export function ExamesPage() {
         observacoes: agendarForm.observacoes.trim() || null,
       });
       toast.success('Exame agendado com sucesso!');
-      setAgendarModal({ open: false, exame: null });
+      closeAgendarModal();
       loadExames();
     } catch (err) {
       setAgendarMsg(err.detail || 'Erro ao agendar exame.');
@@ -153,7 +224,7 @@ export function ExamesPage() {
   };
 
   const openResultado = (exame) => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getTodayLocalIso();
     setResultadoModal({ open: true, exame });
     setResultadoForm({
       dataRealizacao: exame.dataRealizacao || today,
@@ -287,20 +358,47 @@ export function ExamesPage() {
           )}
           {isRh && ex.statusFluxo !== 'HOMOLOGADO' && (
             <>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => openAgendar(ex)}
-              >
-                <Calendar size={14} /> Agendar
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => openResultado(ex)}
-              >
-                <Upload size={14} /> Enviar Resultado
-              </button>
+              {ex.podeAgendar ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => openAgendar(ex)}
+                >
+                  <Calendar size={14} /> {ex.statusFluxo === 'AGENDADO' ? 'Reagendar' : 'Agendar'}
+                </button>
+              ) : (ex.statusFluxo === 'PENDENTE' || ex.statusFluxo === 'AGENDADO') ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled
+                    title={
+                      ex.dataLiberacaoAgendamento
+                        ? `O agendamento será liberado em ${formatDate(ex.dataLiberacaoAgendamento)} (1 mês antes do vencimento)`
+                        : 'Agendamento liberado apenas quando faltar 1 mês para o vencimento'
+                    }
+                  >
+                    <Calendar size={14} /> Agendar
+                  </button>
+                  {ex.dataLiberacaoAgendamento && (
+                    <span className="text-xs text-muted">
+                      Libera em {formatDate(ex.dataLiberacaoAgendamento)}
+                    </span>
+                  )}
+                </div>
+              ) : null}
+              {(ex.statusFluxo === 'AGENDADO' ||
+                ex.statusFluxo === 'REALIZADO' ||
+                ex.statusFluxo === 'REVISADO_PENDENTE' ||
+                (ex.statusFluxo === 'PENDENTE' && ex.podeAgendar)) && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => openResultado(ex)}
+                >
+                  <Upload size={14} /> Enviar Resultado
+                </button>
+              )}
             </>
           )}
         </div>
@@ -314,9 +412,14 @@ export function ExamesPage() {
         <div>
           <h2>Agendamentos de Exames</h2>
           <p className="page-subtitle">
-            Agende os exames ocupacionais dos colaboradores vinculados à empresa cliente e envie os resultados em PDF para análise médica.
+            Agende os exames ocupacionais dos colaboradores vinculados à empresa cliente (liberados a partir de 1 mês antes do vencimento) e envie os resultados em PDF para análise médica.
           </p>
         </div>
+        {isRh && (
+          <button type="button" className="btn btn-primary" onClick={openAgendarSelecao}>
+            <Calendar size={16} /> Agendar Exame
+          </button>
+        )}
       </div>
 
       <AdminEmpresaSelector />
@@ -429,19 +532,31 @@ export function ExamesPage() {
       {/* Modal Agendar */}
       <Modal
         isOpen={agendarModal.open}
-        onClose={() => setAgendarModal({ open: false, exame: null })}
-        title={`Agendar Exame — ${agendarModal.exame?.colaboradorNome || ''}`}
+        onClose={closeAgendarModal}
+        title={
+          agendarModal.modoSelecao
+            ? 'Agendar Exame Ocupacional'
+            : `Agendar Exame — ${agendarModal.exame?.colaboradorNome || ''}`
+        }
         footer={
           <>
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => setAgendarModal({ open: false, exame: null })}
+              onClick={closeAgendarModal}
               disabled={saving}
             >
               Cancelar
             </button>
-            <button type="submit" form="agendar-form" className="btn btn-primary" disabled={saving}>
+            <button
+              type="submit"
+              form="agendar-form"
+              className="btn btn-primary"
+              disabled={
+                saving ||
+                (agendarModal.modoSelecao && (!agendarModal.exame || agendarModal.loadingOpcoes))
+              }
+            >
               {saving ? 'Salvando...' : 'Agendar Exame'}
             </button>
           </>
@@ -453,50 +568,92 @@ export function ExamesPage() {
             <span>{agendarMsg}</span>
           </div>
         )}
-        <p className="text-sm text-muted" style={{ marginBottom: '1rem' }}>
-          Exame: <strong>{agendarModal.exame?.tipoExameNome}</strong> • Vencimento:{' '}
-          <strong>{formatDate(agendarModal.exame?.dataVencimento)}</strong>
-        </p>
-        <form id="agendar-form" onSubmit={handleAgendarSubmit}>
-          <FormField
-            label="Data Agendada (deve ser futura)"
-            required
-            error={agendarErrors.dataAgendada}
-          >
-            <input
-              type="date"
-              className="form-control"
-              value={agendarForm.dataAgendada}
-              onChange={(e) => setAgendarForm({ ...agendarForm, dataAgendada: e.target.value })}
-              required
-            />
-          </FormField>
+        {agendarModal.modoSelecao && agendarModal.loadingOpcoes ? (
+          <p className="text-sm text-muted">Carregando exames liberados para agendamento...</p>
+        ) : agendarModal.modoSelecao && agendarModal.opcoes.length === 0 ? (
+          <div className="alert alert-info">
+            <AlertCircle size={18} />
+            <span>
+              Nenhum exame disponível para agendamento no momento. O agendamento é liberado assim que faltar 1 mês para o vencimento do exame.
+            </span>
+          </div>
+        ) : (
+          <>
+            {agendarModal.exame && (
+              <p className="text-sm text-muted" style={{ marginBottom: '1rem' }}>
+                Exame: <strong>{agendarModal.exame.tipoExameNome}</strong> • Vencimento:{' '}
+                <strong>{formatDate(agendarModal.exame.dataVencimento)}</strong>
+              </p>
+            )}
+            <form id="agendar-form" onSubmit={handleAgendarSubmit}>
+              {agendarModal.modoSelecao && (
+                <FormField label="Exame liberado para agendamento" required>
+                  <select
+                    className="form-control"
+                    value={agendarModal.exame ? String(agendarModal.exame.id) : ''}
+                    onChange={(e) => {
+                      const selecionado = agendarModal.opcoes.find(
+                        (op) => String(op.id) === String(e.target.value)
+                      );
+                      setAgendarModal((prev) => ({ ...prev, exame: selecionado || null }));
+                      setAgendarForm({
+                        dataAgendada: selecionado?.dataAgendada || '',
+                        localClinica: selecionado?.localClinica || '',
+                        observacoes: selecionado?.observacoes || '',
+                      });
+                    }}
+                    required
+                  >
+                    {agendarModal.opcoes.map((op) => (
+                      <option key={op.id} value={op.id}>
+                        {op.colaboradorNome} — {op.tipoExameNome} • Vence em {formatDate(op.dataVencimento)}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+              )}
 
-          <FormField
-            label="Local / Clínica Ocupacional"
-            required
-            error={agendarErrors.localClinica}
-          >
-            <input
-              type="text"
-              className="form-control"
-              placeholder="Informe a clínica onde o colaborador fará o exame"
-              value={agendarForm.localClinica}
-              onChange={(e) => setAgendarForm({ ...agendarForm, localClinica: e.target.value })}
-              required
-            />
-          </FormField>
+              <FormField
+                label="Data Agendada (deve ser futura)"
+                required
+                error={agendarErrors.dataAgendada}
+              >
+                <input
+                  type="date"
+                  className="form-control"
+                  value={agendarForm.dataAgendada}
+                  onChange={(e) => setAgendarForm({ ...agendarForm, dataAgendada: e.target.value })}
+                  required
+                />
+              </FormField>
 
-          <FormField label="Observações" error={agendarErrors.observacoes}>
-            <textarea
-              className="form-control"
-              rows={3}
-              placeholder="Instruções de preparo, endereço ou horário..."
-              value={agendarForm.observacoes}
-              onChange={(e) => setAgendarForm({ ...agendarForm, observacoes: e.target.value })}
-            />
-          </FormField>
-        </form>
+              <FormField
+                label="Local / Clínica Ocupacional"
+                required
+                error={agendarErrors.localClinica}
+              >
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="Informe a clínica onde o colaborador fará o exame"
+                  value={agendarForm.localClinica}
+                  onChange={(e) => setAgendarForm({ ...agendarForm, localClinica: e.target.value })}
+                  required
+                />
+              </FormField>
+
+              <FormField label="Observações" error={agendarErrors.observacoes}>
+                <textarea
+                  className="form-control"
+                  rows={3}
+                  placeholder="Instruções de preparo, endereço ou horário..."
+                  value={agendarForm.observacoes}
+                  onChange={(e) => setAgendarForm({ ...agendarForm, observacoes: e.target.value })}
+                />
+              </FormField>
+            </form>
+          </>
+        )}
       </Modal>
 
       {/* Modal Enviar Resultado */}
