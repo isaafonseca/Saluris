@@ -14,15 +14,17 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.stereotype.Component;
 
 /**
  * Inicializa o schema e os seeds do PostgreSQL automaticamente caso as tabelas ainda não existam.
- * <p>Executa antes do {@link AdminBootstrapRunner} ({@code @Order(1)}).
+ * <p>Executa antes do {@link AdminBootstrapRunner} ({@code @Order(1)}) e aplica a massa
+ * complementar após o {@link LocalDemoSeedRunner} ({@code @Order(4)}).
  */
-@Component
+@Configuration
 @Order(1)
 public class SchemaInitializer implements ApplicationRunner {
 
@@ -61,18 +63,42 @@ public class SchemaInitializer implements ApplicationRunner {
                     executarScript(conn, "db/03_nr_seed.sql");
                 }
             }
-            log.info("Verificando massa de dados de teste (04_seed_empresa_teste.sql)...");
-            try {
-                executarScript(conn, "db/04_seed_empresa_teste.sql");
-            } catch (SQLException e) {
-                log.error("Falha ao aplicar massa de dados de teste (04_seed_empresa_teste.sql): {}", e.getMessage(), e);
-                try (Statement rb = conn.createStatement()) {
-                    rb.execute("ROLLBACK");
-                } catch (SQLException ignored) {
-                    // Conexão já fora de transação aberta
+        }
+    }
+
+    /**
+     * Executa {@code db/04_seed_empresa_teste.sql} após os runners de bootstrap
+     * ({@code @Order(2)} e {@code @Order(3)}) para vincular e popular empresas,
+     * colaboradores, exames, laudos e documentos sobre as contas existentes.
+     */
+    @Bean
+    @Order(4)
+    public ApplicationRunner seedDadosFicticiosRunner() {
+        return args -> {
+            if (props.db() != null && !props.db().autoInit()) {
+                return;
+            }
+            try (Connection conn = dataSource.getConnection()) {
+                String product = conn.getMetaData().getDatabaseProductName();
+                if (product == null || !product.toLowerCase().contains("postgresql")) {
+                    return;
+                }
+                if (!tabelaExiste(conn, "empresas")) {
+                    return;
+                }
+                log.info("Verificando massa de dados de teste (04_seed_empresa_teste.sql)...");
+                try {
+                    executarScript(conn, "db/04_seed_empresa_teste.sql");
+                } catch (SQLException e) {
+                    log.error("Falha ao aplicar massa de dados de teste (04_seed_empresa_teste.sql): {}", e.getMessage(), e);
+                    try (Statement rb = conn.createStatement()) {
+                        rb.execute("ROLLBACK");
+                    } catch (SQLException ignored) {
+                        // Conexão já fora de transação aberta
+                    }
                 }
             }
-        }
+        };
     }
 
     private void garantirMigracoesAdicionais(Connection conn) throws SQLException {
