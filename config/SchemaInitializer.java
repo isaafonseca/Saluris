@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLWarning;
 import java.sql.Statement;
 
 import javax.sql.DataSource;
@@ -61,7 +62,11 @@ public class SchemaInitializer implements ApplicationRunner {
                 }
             }
             log.info("Verificando massa de dados de teste (04_seed_empresa_teste.sql)...");
-            executarScript(conn, "db/04_seed_empresa_teste.sql");
+            try {
+                executarScript(conn, "db/04_seed_empresa_teste.sql");
+            } catch (SQLException e) {
+                log.error("Falha ao aplicar massa de dados de teste (04_seed_empresa_teste.sql): {}", e.getMessage(), e);
+            }
         }
     }
 
@@ -236,6 +241,9 @@ public class SchemaInitializer implements ApplicationRunner {
         String sql = new String(res.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         try (Statement st = conn.createStatement()) {
             st.execute(sql);
+            for (SQLWarning w = st.getWarnings(); w != null; w = w.getNextWarning()) {
+                log.info("[{}] {}", classpathPath, w.getMessage());
+            }
         }
     }
 }
