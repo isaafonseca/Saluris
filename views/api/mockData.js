@@ -2080,6 +2080,115 @@ export function handleDemoRequest(method, path, body, params = {}) {
     };
   }
 
+  // Endpoints da arquitetura SST <-> Empresa Cliente
+  if (path === '/dashboard/volumetria' && m === 'GET') {
+    const exames = filterByEmpresa(DEMO_STATE.exames, params?.empresaId, 'exame');
+    const laudos = filterByEmpresa(DEMO_STATE.laudos, params?.empresaId, 'laudo');
+    const docs = filterByEmpresa(DEMO_STATE.documentos, params?.empresaId, 'documento');
+    return {
+      totalExamesPeriodo: exames.length,
+      examesHomologados: exames.filter((e) => e.statusFluxo === 'HOMOLOGADO').length,
+      examesPendentesAssinatura: exames.filter((e) => e.statusFluxo === 'AGUARDANDO_ASSINATURA').length,
+      examesRecusados: exames.filter((e) => e.statusFluxo === 'REVISADO_PENDENTE').length,
+      totalLaudosPeriodo: laudos.length,
+      laudosHomologados: laudos.filter((l) => l.status === 'HOMOLOGADO').length,
+      laudosRecusados: laudos.filter((l) => l.status === 'REVISADO_PENDENTE').length,
+      taxaRecusaGeralPercentual: 12.5,
+      especialistas: [
+        {
+          usuarioId: 2,
+          nome: 'Carlos Eduardo (Especialista SST)',
+          perfil: 'ESPECIALISTA_SST',
+          examesGerenciados: exames.length,
+          examesHomologados: exames.filter((e) => e.statusFluxo === 'HOMOLOGADO').length,
+          examesRecusados: exames.filter((e) => e.statusFluxo === 'REVISADO_PENDENTE').length,
+          laudosEmitidosOuAssinados: laudos.length,
+          laudosHomologados: laudos.filter((l) => l.status === 'HOMOLOGADO').length,
+          laudosRecusados: laudos.filter((l) => l.status === 'REVISADO_PENDENTE').length,
+          documentosValidados: docs.length,
+          taxaAprovacaoPercentual: 87.5,
+        },
+      ],
+      medicos: [
+        {
+          usuarioId: 3,
+          nome: 'Dra. Helena Prado (Médica do Trabalho)',
+          perfil: 'MEDICO_TRABALHO',
+          examesGerenciados: exames.length,
+          examesHomologados: exames.filter((e) => e.statusFluxo === 'HOMOLOGADO').length,
+          examesRecusados: exames.filter((e) => e.statusFluxo === 'REVISADO_PENDENTE').length,
+          laudosEmitidosOuAssinados: laudos.length,
+          laudosHomologados: laudos.filter((l) => l.status === 'HOMOLOGADO').length,
+          laudosRecusados: laudos.filter((l) => l.status === 'REVISADO_PENDENTE').length,
+          documentosValidados: 0,
+          taxaAprovacaoPercentual: 87.5,
+        },
+      ],
+    };
+  }
+  if (path === '/sst/filas-atendimento' && m === 'GET') {
+    const exames = filterByEmpresa(DEMO_STATE.exames, params?.empresaId, 'exame').filter(
+      (e) => e.statusFluxo !== 'HOMOLOGADO'
+    );
+    return {
+      agendamentos: exames.filter((e) => e.statusFluxo === 'AGENDADO' || e.dataAgendada),
+      vencimentosCriticos: exames.filter((e) => e.statusValidade !== 'EM_DIA'),
+      filaExamesAssinatura: exames.filter(
+        (e) => e.statusFluxo === 'AGUARDANDO_ASSINATURA' || e.statusFluxo === 'REVISADO_PENDENTE'
+      ),
+      filaLaudosSemSigilo: filterByEmpresa(DEMO_STATE.laudos, params?.empresaId, 'laudo').filter(
+        (l) => !l.sigiloMedico && l.status !== 'HOMOLOGADO'
+      ),
+      filaDocumentosSemSigilo: filterByEmpresa(DEMO_STATE.documentos, params?.empresaId, 'documento').filter(
+        (d) => !d.sigiloMedico && d.statusValidade !== 'EM_DIA'
+      ),
+    };
+  }
+  if (path === '/sst/fila-especialista' && m === 'GET') {
+    return {
+      exames: filterByEmpresa(DEMO_STATE.exames, params?.empresaId, 'exame').filter(
+        (e) => e.statusFluxo !== 'HOMOLOGADO'
+      ),
+      documentos: filterByEmpresa(DEMO_STATE.documentos, params?.empresaId, 'documento').filter(
+        (d) => !d.sigiloMedico
+      ),
+      laudos: filterByEmpresa(DEMO_STATE.laudos, params?.empresaId, 'laudo').filter(
+        (l) => !l.sigiloMedico
+      ),
+    };
+  }
+  if (path === '/sst/medicos' && m === 'GET') {
+    return DEMO_STATE.usuarios.filter((u) => u.perfil === 'MEDICO_TRABALHO' && u.ativo);
+  }
+  if (path === '/assinaturas/exames/pendentes' && m === 'GET') {
+    return filterByEmpresa(DEMO_STATE.exames, params?.empresaId, 'exame').filter(
+      (e) => e.statusFluxo === 'AGUARDANDO_ASSINATURA'
+    );
+  }
+  if (path === '/assinaturas/laudos/pendentes' && m === 'GET') {
+    return {
+      laudos: filterByEmpresa(DEMO_STATE.laudos, params?.empresaId, 'laudo').filter(
+        (l) => l.status === 'AGUARDANDO_ASSINATURA'
+      ),
+      documentos: filterByEmpresa(DEMO_STATE.documentos, params?.empresaId, 'documento').filter(
+        (d) => d.sigiloMedico
+      ),
+    };
+  }
+  if (path === '/assinaturas/historico' && m === 'GET') {
+    return {
+      laudos: filterByEmpresa(DEMO_STATE.laudos, params?.empresaId, 'laudo').filter(
+        (l) => l.status !== 'AGUARDANDO_ASSINATURA'
+      ),
+      exames: filterByEmpresa(DEMO_STATE.exames, params?.empresaId, 'exame').filter(
+        (e) => e.statusFluxo === 'HOMOLOGADO' || e.statusFluxo === 'REVISADO_PENDENTE'
+      ),
+      documentos: filterByEmpresa(DEMO_STATE.documentos, params?.empresaId, 'documento').filter(
+        (d) => !d.sigiloMedico
+      ),
+    };
+  }
+
   return null;
 }
 

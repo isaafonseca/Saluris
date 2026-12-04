@@ -25,8 +25,8 @@ import {
 } from '../components/ui/Common';
 
 export function MatrizExamesPage() {
-  const { isAdmin, isEspecialista } = useAuth();
-  const { activeEmpresaId } = useEmpresa();
+  const { isAdmin, isEspecialista, isSstUser } = useAuth();
+  const { empresas, activeEmpresaId } = useEmpresa();
   const toast = useToast();
 
   const canEdit = isEspecialista;
@@ -43,6 +43,9 @@ export function MatrizExamesPage() {
   // Modal Criar / Editar
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
+  const [modalEmpresaId, setModalEmpresaId] = useState('');
+  const [modalFuncoes, setModalFuncoes] = useState([]);
+  const [modalSetores, setModalSetores] = useState([]);
   const [form, setForm] = useState({
     funcaoId: '',
     setorId: '',
@@ -69,7 +72,10 @@ export function MatrizExamesPage() {
 
   const loadSelects = useCallback(async () => {
     try {
-      const empParam = isAdmin && activeEmpresaId ? { empresaId: activeEmpresaId, ativos: true } : { ativos: true };
+      const empParam =
+        (isAdmin || isSstUser) && activeEmpresaId
+          ? { empresaId: activeEmpresaId, ativos: true }
+          : { ativos: true };
       const [fRes, sRes, tRes] = await Promise.all([
         api.get('/funcoes', empParam),
         api.get('/setores', empParam),
@@ -79,13 +85,13 @@ export function MatrizExamesPage() {
       setSetores(Array.isArray(sRes) ? sRes : []);
       setTiposExame(Array.isArray(tRes) ? tRes : []);
     } catch (_) {}
-  }, [isAdmin, activeEmpresaId]);
+  }, [isAdmin, isSstUser, activeEmpresaId]);
 
   const loadMatriz = useCallback(async () => {
     setLoading(true);
     try {
       const data = await api.get('/matriz-exames', {
-        empresaId: isAdmin && activeEmpresaId ? activeEmpresaId : undefined,
+        empresaId: (isAdmin || isSstUser) && activeEmpresaId ? activeEmpresaId : undefined,
       });
       setMatriz(Array.isArray(data) ? data : []);
     } catch (err) {
@@ -93,7 +99,7 @@ export function MatrizExamesPage() {
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, activeEmpresaId, toast]);
+  }, [isAdmin, isSstUser, activeEmpresaId, toast]);
 
   useEffect(() => {
     loadSelects();
@@ -102,6 +108,42 @@ export function MatrizExamesPage() {
   useEffect(() => {
     loadMatriz();
   }, [loadMatriz]);
+
+  useEffect(() => {
+    if (!modalOpen || editingItem) return;
+    if (!modalEmpresaId) {
+      setModalFuncoes([]);
+      setModalSetores([]);
+      return;
+    }
+    Promise.all([
+      api.get('/funcoes', { empresaId: modalEmpresaId, ativos: true }),
+      api.get('/setores', { empresaId: modalEmpresaId, ativos: true }),
+    ])
+      .then(([fRes, sRes]) => {
+        const fs = Array.isArray(fRes) ? fRes : [];
+        const ss = Array.isArray(sRes) ? sRes : [];
+        setModalFuncoes(fs);
+        setModalSetores(ss);
+        setForm((prev) => ({
+          ...prev,
+          funcaoId: fs.some((f) => String(f.id) === String(prev.funcaoId))
+            ? prev.funcaoId
+            : fs[0]?.id
+              ? String(fs[0].id)
+              : '',
+          setorId: ss.some((s) => String(s.id) === String(prev.setorId))
+            ? prev.setorId
+            : ss[0]?.id
+              ? String(ss[0].id)
+              : '',
+        }));
+      })
+      .catch(() => {
+        setModalFuncoes([]);
+        setModalSetores([]);
+      });
+  }, [modalOpen, editingItem, modalEmpresaId]);
 
   const matrizFiltrada = useMemo(
     () =>
@@ -142,9 +184,11 @@ export function MatrizExamesPage() {
 
   const openCreateModal = () => {
     setEditingItem(null);
+    const defaultEmp = activeEmpresaId || (empresas.length === 1 ? String(empresas[0].id) : '');
+    setModalEmpresaId(defaultEmp);
     setForm({
-      funcaoId: funcoes[0]?.id ? String(funcoes[0].id) : '',
-      setorId: setores[0]?.id ? String(setores[0].id) : '',
+      funcaoId: '',
+      setorId: '',
       tipoExameId: tiposExame[0]?.id ? String(tiposExame[0].id) : '',
       periodicidadeMeses: 12,
       obrigatorio: true,
@@ -181,8 +225,8 @@ export function MatrizExamesPage() {
       return;
     }
 
-    if (!editingItem && (!form.funcaoId || !form.setorId || !form.tipoExameId)) {
-      setErrorMsg('Selecione a Função, o Setor e o Tipo de Exame.');
+    if (!editingItem && (!modalEmpresaId || !form.funcaoId || !form.setorId || !form.tipoExameId)) {
+      setErrorMsg('Selecione a Empresa Cliente, a Função, o Setor e o Tipo de Exame.');
       return;
     }
 
@@ -197,6 +241,7 @@ export function MatrizExamesPage() {
         setAffectedResult(res);
       } else {
         const res = await api.post('/matriz-exames', {
+          empresaId: Number(modalEmpresaId),
           funcaoId: Number(form.funcaoId),
           setorId: Number(form.setorId),
           tipoExameId: Number(form.tipoExameId),
@@ -479,6 +524,24 @@ export function MatrizExamesPage() {
         )}
 
         <form id="matriz-form" onSubmit={handleSave}>
+          {!editingItem && (
+            <FormField label="Empresa Cliente" required>
+              <select
+                className="form-control"
+                value={modalEmpresaId}
+                onChange={(e) => setModalEmpresaId(e.target.value)}
+                required
+              >
+                <option value="">-- Selecione a empresa cliente --</option>
+                {empresas.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.nomeFantasia || emp.razaoSocial}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+          )}
+
           <div className="form-row-2">
             <FormField label="Função / Cargo" required error={fieldErrors.funcaoId}>
               <select
@@ -489,7 +552,7 @@ export function MatrizExamesPage() {
                 required
               >
                 <option value="">-- Selecione --</option>
-                {funcoes.map((f) => (
+                {(editingItem ? funcoes : modalFuncoes).map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.nome}
                   </option>
@@ -506,7 +569,7 @@ export function MatrizExamesPage() {
                 required
               >
                 <option value="">-- Selecione --</option>
-                {setores.map((s) => (
+                {(editingItem ? setores : modalSetores).map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.nome}
                   </option>

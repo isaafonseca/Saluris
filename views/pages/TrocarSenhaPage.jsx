@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { KeyRound, AlertCircle, ShieldAlert, LogOut } from 'lucide-react';
+import { KeyRound, AlertCircle, ShieldAlert, LogOut, UserCheck, Info } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { api } from '../api/client';
-import { getHomeRouteForPerfil } from '../utils/formatters';
+import { getHomeRouteForPerfil, PERFIL_LABELS } from '../utils/formatters';
 import { FormField } from '../components/ui/Common';
 
 export function TrocarSenhaPage() {
@@ -165,11 +165,75 @@ export function TrocarSenhaPage() {
     <div className="page-container">
       <div className="page-header">
         <div>
-          <h2>Segurança da Conta</h2>
-          <p className="page-subtitle">Atualize sua credencial de acesso ao Saluris IA.</p>
+          <h2>Minha Conta</h2>
+          <p className="page-subtitle">
+            Consulte seus dados cadastrais vinculados e atualize sua senha de acesso ao Saluris IA.
+          </p>
         </div>
       </div>
-      {content}
+
+      <div className="form-row-2" style={{ alignItems: 'start' }}>
+        <div className="card">
+          <div className="card-header">
+            <div className="card-title-group">
+              <UserCheck size={22} className="text-primary" />
+              <div>
+                <h3>Dados da Conta</h3>
+                <p className="text-muted">Informações vinculadas ao seu usuário no sistema.</p>
+              </div>
+            </div>
+          </div>
+          <div className="card-body">
+            <div className="alert alert-info" style={{ marginBottom: '1rem' }}>
+              <Info size={18} />
+              <span>
+                Por segurança e rastreabilidade, o nome e o e-mail vinculados à sua conta não podem ser alterados diretamente.
+              </span>
+            </div>
+
+            <FormField label="Nome Completo">
+              <input type="text" className="form-control" value={user?.nome || ''} disabled />
+            </FormField>
+
+            <FormField label="E-mail Corporativo">
+              <input type="email" className="form-control" value={user?.email || ''} disabled />
+            </FormField>
+
+            <div className="form-row-2">
+              <FormField label="Perfil de Acesso">
+                <input
+                  type="text"
+                  className="form-control"
+                  value={PERFIL_LABELS[user?.perfil] || user?.perfil || ''}
+                  disabled
+                />
+              </FormField>
+
+              <FormField label="Empresa Vinculada">
+                <input
+                  type="text"
+                  className="form-control"
+                  value={user?.empresaNome || 'Plataforma Global (T.I.)'}
+                  disabled
+                />
+              </FormField>
+            </div>
+
+            {user?.crm && (
+              <FormField label="Registro Médico (CRM)">
+                <input
+                  type="text"
+                  className="form-control"
+                  value={`CRM ${user.crm}${user.crmUf ? '/' + user.crmUf : ''}`}
+                  disabled
+                />
+              </FormField>
+            )}
+          </div>
+        </div>
+
+        <div>{content}</div>
+      </div>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,12 +16,16 @@ import org.springframework.web.bind.annotation.RestController;
 import br.com.saluris.domain.entity.Documento;
 import br.com.saluris.domain.entity.Exame;
 import br.com.saluris.domain.entity.Laudo;
+import br.com.saluris.domain.entity.Usuario;
+import br.com.saluris.domain.enums.Perfil;
 import br.com.saluris.domain.enums.StatusFluxoExame;
 import br.com.saluris.domain.enums.StatusLaudo;
 import br.com.saluris.domain.enums.StatusValidade;
 import br.com.saluris.repository.DocumentoRepository;
+import br.com.saluris.repository.EmpresaRepository;
 import br.com.saluris.repository.ExameRepository;
 import br.com.saluris.repository.LaudoRepository;
+import br.com.saluris.repository.UsuarioRepository;
 import br.com.saluris.security.Perfis;
 import br.com.saluris.security.UsuarioPrincipal;
 import br.com.saluris.service.DocumentoService;
@@ -54,16 +59,49 @@ public class SstOperacaoController {
             List<LaudoService.LaudoResponse> laudos) {
     }
 
+    public record MedicoResumoResponse(
+            Long id,
+            String nome,
+            String crm,
+            String crmUf) {
+    }
+
     private final ExameRepository exameRepository;
     private final DocumentoRepository documentoRepository;
     private final LaudoRepository laudoRepository;
+    private final UsuarioRepository usuarioRepository;
+    private final EmpresaRepository empresaRepository;
 
     public SstOperacaoController(ExameRepository exameRepository,
             DocumentoRepository documentoRepository,
-            LaudoRepository laudoRepository) {
+            LaudoRepository laudoRepository,
+            UsuarioRepository usuarioRepository,
+            EmpresaRepository empresaRepository) {
         this.exameRepository = exameRepository;
         this.documentoRepository = documentoRepository;
         this.laudoRepository = laudoRepository;
+        this.usuarioRepository = usuarioRepository;
+        this.empresaRepository = empresaRepository;
+    }
+
+    @GetMapping("/medicos")
+    @PreAuthorize(Perfis.ESPECIALISTA_OU_RH)
+    @Transactional(readOnly = true)
+    public List<MedicoResumoResponse> listarMedicos() {
+        Long empresaSstId;
+        if (TenantContext.isUsuarioSst()) {
+            empresaSstId = TenantContext.exigirEmpresaPropriaId();
+        } else {
+            Long minhaEmpresa = TenantContext.exigirEmpresaId();
+            Long sstId = empresaRepository.findEmpresaSstIdById(minhaEmpresa);
+            empresaSstId = sstId != null ? sstId : minhaEmpresa;
+        }
+        return usuarioRepository
+                .findByEmpresaIdAndPerfilInAndAtivoTrue(empresaSstId, Set.of(Perfil.MEDICO_TRABALHO))
+                .stream()
+                .sorted(Comparator.comparing(Usuario::getNome))
+                .map(u -> new MedicoResumoResponse(u.getId(), u.getNome(), u.getCrm(), u.getCrmUf()))
+                .toList();
     }
 
     @GetMapping("/filas-atendimento")

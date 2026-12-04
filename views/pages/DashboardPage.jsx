@@ -24,7 +24,11 @@ import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useEmpresa } from '../context/EmpresaContext';
 import { useToast } from '../context/ToastContext';
-import { formatDate } from '../utils/formatters';
+import {
+  formatDate,
+  STATUS_FLUXO_EXAME_LABELS,
+  STATUS_LAUDO_LABELS,
+} from '../utils/formatters';
 import { AdminEmpresaSelector } from '../components/ui/AdminEmpresaSelector';
 import { Table } from '../components/ui/Table';
 import { Badge, ValidadeBadge, FluxoExameBadge } from '../components/ui/Badge';
@@ -41,7 +45,7 @@ const CHART_COLORS = {
 };
 
 export function DashboardPage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isAdminEmpresa, isEspecialista, isSstUser } = useAuth();
   const { activeEmpresaId } = useEmpresa();
   const toast = useToast();
 
@@ -52,19 +56,26 @@ export function DashboardPage() {
   const [dataInicio, setDataInicio] = useState('');
   const [dataFim, setDataFim] = useState('');
   const [tipoExameId, setTipoExameId] = useState('');
+  const [tipoDocumentoId, setTipoDocumentoId] = useState('');
   const [colaboradorId, setColaboradorId] = useState('');
   const [statusValidade, setStatusValidade] = useState('');
+  const [statusFluxo, setStatusFluxo] = useState('');
+  const [statusLaudo, setStatusLaudo] = useState('');
 
   // Filtros efetivamente aplicados pelo botão "Aplicar Filtro"
   const [appliedFilters, setAppliedFilters] = useState({
     dataInicio: '',
     dataFim: '',
     tipoExameId: '',
+    tipoDocumentoId: '',
     colaboradorId: '',
     statusValidade: '',
+    statusFluxo: '',
+    statusLaudo: '',
   });
 
   const [tiposExame, setTiposExame] = useState([]);
+  const [tiposDocumento, setTiposDocumento] = useState([]);
   const [colaboradores, setColaboradores] = useState([]);
 
   // Geração de Relatório
@@ -79,30 +90,37 @@ export function DashboardPage() {
       .get('/tipos-exame', { ativos: true })
       .then((res) => setTiposExame(Array.isArray(res) ? res : []))
       .catch(() => {});
+    api
+      .get('/tipos-documento', { ativos: true })
+      .then((res) => setTiposDocumento(Array.isArray(res) ? res : []))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
     api
       .get('/colaboradores', {
-        empresaId: isAdmin && activeEmpresaId ? activeEmpresaId : undefined,
+        empresaId: (isAdmin || isSstUser) && activeEmpresaId ? activeEmpresaId : undefined,
         page: 0,
         size: 200,
       })
       .then((res) => setColaboradores(res?.content || []))
       .catch(() => setColaboradores([]));
-  }, [isAdmin, activeEmpresaId]);
+  }, [isAdmin, isSstUser, activeEmpresaId]);
 
   const loadDashboard = useCallback(
     async (filtros = appliedFilters) => {
       setLoading(true);
       try {
         const res = await api.get('/dashboard', {
-          empresaId: isAdmin && activeEmpresaId ? activeEmpresaId : undefined,
+          empresaId: (isAdmin || isSstUser) && activeEmpresaId ? activeEmpresaId : undefined,
           dataInicio: filtros?.dataInicio || undefined,
           dataFim: filtros?.dataFim || undefined,
           tipoExameId: filtros?.tipoExameId || undefined,
+          tipoDocumentoId: filtros?.tipoDocumentoId || undefined,
           colaboradorId: filtros?.colaboradorId || undefined,
           statusValidade: filtros?.statusValidade || undefined,
+          statusFluxo: filtros?.statusFluxo || undefined,
+          statusLaudo: filtros?.statusLaudo || undefined,
         });
         setDash(res);
       } catch (err) {
@@ -111,7 +129,7 @@ export function DashboardPage() {
         setLoading(false);
       }
     },
-    [isAdmin, activeEmpresaId, appliedFilters, toast]
+    [isAdmin, isSstUser, activeEmpresaId, appliedFilters, toast]
   );
 
   useEffect(() => {
@@ -133,8 +151,11 @@ export function DashboardPage() {
       dataInicio: inicio,
       dataFim: fim,
       tipoExameId,
+      tipoDocumentoId,
       colaboradorId,
       statusValidade,
+      statusFluxo,
+      statusLaudo,
     };
     setAppliedFilters(novosFiltros);
     if (inicio && !relInicio) setRelInicio(inicio);
@@ -146,14 +167,20 @@ export function DashboardPage() {
       dataInicio: '',
       dataFim: '',
       tipoExameId: '',
+      tipoDocumentoId: '',
       colaboradorId: '',
       statusValidade: '',
+      statusFluxo: '',
+      statusLaudo: '',
     };
     setDataInicio('');
     setDataFim('');
     setTipoExameId('');
+    setTipoDocumentoId('');
     setColaboradorId('');
     setStatusValidade('');
+    setStatusFluxo('');
+    setStatusLaudo('');
     setRelInicio('');
     setRelFim('');
     setAppliedFilters(limpos);
@@ -169,12 +196,15 @@ export function DashboardPage() {
         {
           formato: relFormato,
           tipo: relTipo,
-          empresaId: isAdmin && activeEmpresaId ? activeEmpresaId : undefined,
+          empresaId: (isAdmin || isSstUser) && activeEmpresaId ? activeEmpresaId : undefined,
           dataInicio: relInicio || appliedFilters.dataInicio || dataInicio || undefined,
           dataFim: relFim || appliedFilters.dataFim || dataFim || undefined,
           tipoExameId: appliedFilters.tipoExameId || tipoExameId || undefined,
+          tipoDocumentoId: appliedFilters.tipoDocumentoId || tipoDocumentoId || undefined,
           colaboradorId: appliedFilters.colaboradorId || colaboradorId || undefined,
           statusValidade: appliedFilters.statusValidade || statusValidade || undefined,
+          statusFluxo: appliedFilters.statusFluxo || statusFluxo || undefined,
+          statusLaudo: appliedFilters.statusLaudo || statusLaudo || undefined,
         },
         `relatorio-conformidade.${ext}`
       );
@@ -304,14 +334,24 @@ export function DashboardPage() {
     },
   ];
 
+  const tituloDashboard = isAdminEmpresa
+    ? 'Dashboard Geral de Conformidade SST'
+    : isEspecialista
+      ? 'Meu Dashboard de Conformidade SST'
+      : 'Dashboard Geral da Empresa';
+
+  const subtituloDashboard = isAdminEmpresa
+    ? 'Visão consolidada de exames, documentos e laudos (histórico, pendências e próximos vencimentos) das empresas clientes vinculadas.'
+    : isEspecialista
+      ? 'Acompanhe exames, documentos e laudos vinculados diretamente à sua responsabilidade técnica.'
+      : 'Visão geral de histórico, pendências e próximos vencimentos de exames, documentos e laudos da empresa.';
+
   return (
     <div className="page-container">
       <div className="page-header">
         <div>
-          <h2>Dashboard de Conformidade & Relatórios SST</h2>
-          <p className="page-subtitle">
-            Visão consolidada da situação dos exames ocupacionais, programas vigentes e homologação de laudos técnicos.
-          </p>
+          <h2>{tituloDashboard}</h2>
+          <p className="page-subtitle">{subtituloDashboard}</p>
         </div>
       </div>
 
@@ -360,6 +400,24 @@ export function DashboardPage() {
             </div>
 
             <div className="filter-item">
+              <label className="form-label">Tipo de Documento</label>
+              <select
+                className="form-control"
+                value={tipoDocumentoId}
+                onChange={(e) => setTipoDocumentoId(e.target.value)}
+              >
+                <option value="">Todos os documentos</option>
+                {tiposDocumento
+                  .filter((d) => !d.sigiloMedico)
+                  .map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.sigla ? `${d.sigla} - ${d.nome}` : d.nome}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div className="filter-item">
               <label className="form-label">Colaborador</label>
               <select
                 className="form-control"
@@ -376,16 +434,48 @@ export function DashboardPage() {
             </div>
 
             <div className="filter-item">
-              <label className="form-label">Situação / Validade</label>
+              <label className="form-label">Status de Validade</label>
               <select
                 className="form-control"
                 value={statusValidade}
                 onChange={(e) => setStatusValidade(e.target.value)}
               >
-                <option value="">Todas as situações</option>
+                <option value="">Todas as validades</option>
                 <option value="EM_DIA">Em dia</option>
                 <option value="PROXIMO_VENCIMENTO">Próximo do Vencimento</option>
                 <option value="VENCIDO">Vencido</option>
+              </select>
+            </div>
+
+            <div className="filter-item">
+              <label className="form-label">Situação do Exame</label>
+              <select
+                className="form-control"
+                value={statusFluxo}
+                onChange={(e) => setStatusFluxo(e.target.value)}
+              >
+                <option value="">Em aberto (padrão)</option>
+                {Object.entries(STATUS_FLUXO_EXAME_LABELS).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="filter-item">
+              <label className="form-label">Situação do Laudo</label>
+              <select
+                className="form-control"
+                value={statusLaudo}
+                onChange={(e) => setStatusLaudo(e.target.value)}
+              >
+                <option value="">Todas as situações</option>
+                {Object.entries(STATUS_LAUDO_LABELS).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -401,13 +491,19 @@ export function DashboardPage() {
               dataInicio ||
                 dataFim ||
                 tipoExameId ||
+                tipoDocumentoId ||
                 colaboradorId ||
                 statusValidade ||
+                statusFluxo ||
+                statusLaudo ||
                 appliedFilters.dataInicio ||
                 appliedFilters.dataFim ||
                 appliedFilters.tipoExameId ||
+                appliedFilters.tipoDocumentoId ||
                 appliedFilters.colaboradorId ||
-                appliedFilters.statusValidade
+                appliedFilters.statusValidade ||
+                appliedFilters.statusFluxo ||
+                appliedFilters.statusLaudo
             )}
             onClick={handleLimparFiltros}
             disabled={loading}
@@ -579,7 +675,8 @@ export function DashboardPage() {
             />
           </div>
 
-          {/* Seção Gerar Relatório */}
+          {/* Seção Gerar Relatório (oculta para ADMIN_EMPRESA que possui página dedicada) */}
+          {!isAdminEmpresa && (
           <div className="card">
             <div className="card-header">
               <div className="card-title-group">
@@ -648,6 +745,7 @@ export function DashboardPage() {
               </form>
             </div>
           </div>
+          )}
         </>
       )}
     </div>

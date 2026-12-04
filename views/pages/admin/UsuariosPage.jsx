@@ -20,7 +20,7 @@ import { Modal } from '../../components/ui/Modal';
 import { Badge } from '../../components/ui/Badge';
 import { FormField } from '../../components/ui/Common';
 
-const PERFIS_OPERACIONAIS_EMPRESA = ['RH_EMPRESA', 'MEDICO_TRABALHO', 'ESPECIALISTA_SST'];
+const PERFIS_OPERACIONAIS_EMPRESA = ['ESPECIALISTA_SST', 'MEDICO_TRABALHO'];
 const PERFIS_EMPRESA_FILTRO = ['ADMIN_EMPRESA', ...PERFIS_OPERACIONAIS_EMPRESA];
 
 export function UsuariosPage() {
@@ -37,7 +37,7 @@ export function UsuariosPage() {
   const [form, setForm] = useState({
     nome: '',
     email: '',
-    perfil: isGlobalAdmin ? 'ADMINISTRADOR' : 'RH_EMPRESA',
+    perfil: isGlobalAdmin ? 'ADMINISTRADOR' : 'ESPECIALISTA_SST',
     empresaId: '',
     crm: '',
     crmUf: 'SP',
@@ -73,7 +73,7 @@ export function UsuariosPage() {
     setForm({
       nome: '',
       email: '',
-      perfil: isGlobalAdmin ? 'ADMINISTRADOR' : 'RH_EMPRESA',
+      perfil: isGlobalAdmin ? 'ADMINISTRADOR' : 'ESPECIALISTA_SST',
       empresaId: isCompanyAdmin && user?.empresaId ? String(user.empresaId) : '',
       crm: '',
       crmUf: 'SP',
@@ -88,7 +88,7 @@ export function UsuariosPage() {
     setForm({
       nome: u.nome || '',
       email: u.email || '',
-      perfil: u.perfil || (isGlobalAdmin ? 'ADMINISTRADOR' : 'RH_EMPRESA'),
+      perfil: u.perfil || (isGlobalAdmin ? 'ADMINISTRADOR' : 'ESPECIALISTA_SST'),
       empresaId: u.empresaId ? String(u.empresaId) : isCompanyAdmin && user?.empresaId ? String(user.empresaId) : '',
       crm: u.crm || '',
       crmUf: u.crmUf || 'SP',
@@ -98,6 +98,7 @@ export function UsuariosPage() {
     setModalOpen(true);
   };
 
+  const isEditingSelf = Boolean(editingUser && editingUser.id === user?.id);
   const isEditingMainCompanyAccount = Boolean(
     isCompanyAdmin && editingUser && editingUser.perfil === 'ADMIN_EMPRESA'
   );
@@ -302,17 +303,17 @@ export function UsuariosPage() {
           <h2>
             {isGlobalAdmin
               ? 'Administradores (T.I.)'
-              : `Usuários da Empresa${user?.empresaNome ? ` — ${user.empresaNome}` : ''}`}
+              : `Equipe SST e Médicos${user?.empresaNome ? ` — ${user.empresaNome}` : ''}`}
           </h2>
           <p className="page-subtitle">
             {isGlobalAdmin
-              ? 'Cadastre e gerencie apenas outros Administradores globais (T.I.). Usuários internos de empresas são criados pela Conta Principal de cada empresa.'
-              : 'Gerencie os usuários operacionais da sua empresa (RH da Empresa, Médico do Trabalho e Especialista SST).'}
+              ? 'Cadastre e gerencie apenas outros Administradores globais (T.I.). Usuários de empresas clientes e equipe SST são administrados pelas respectivas empresas de SST.'
+              : 'Gerencie os Especialistas em SST e Médicos do Trabalho vinculados à sua empresa de SST. Contas de RH são criadas no cadastro de Empresas Clientes.'}
           </p>
         </div>
         <button type="button" className="btn btn-primary" onClick={openCreateModal}>
           <UserPlus size={18} />{' '}
-          {isGlobalAdmin ? 'Novo Administrador (T.I.)' : 'Novo Usuário da Empresa'}
+          {isGlobalAdmin ? 'Novo Administrador (T.I.)' : 'Novo Profissional SST / Médico'}
         </button>
       </div>
 
@@ -321,14 +322,14 @@ export function UsuariosPage() {
         {isGlobalAdmin ? (
           <div>
             <strong>Escopo exclusivo de T.I.:</strong> aqui você gerencia apenas contas de{' '}
-            <strong>Administrador (T.I.)</strong>. Para dar acesso a uma empresa cliente, crie a empresa em{' '}
-            <strong>Empresas Clientes</strong> vinculando o e-mail da <strong>Conta Principal da Empresa</strong> &mdash; somente ela pode criar e visualizar os usuários internos dessa empresa, e apenas{' '}
-            <strong>RH</strong>, <strong>Médico do Trabalho</strong> e <strong>Especialista SST</strong> acessam os dados de SST da empresa.
+            <strong>Administrador (T.I.)</strong>. Para habilitar uma empresa de SST, cadastre-a em{' '}
+            <strong>Empresas</strong> vinculando o e-mail do <strong>Admin Empresa SST</strong>.
           </div>
         ) : (
           <div>
-            <strong>Conta Principal da Empresa ({user?.empresaNome || 'Empresa vinculada'}):</strong> você é responsável por criar e gerenciar as contas de{' '}
-            <strong>RH da Empresa</strong>, <strong>Médico do Trabalho</strong> e <strong>Especialista SST</strong> desta empresa. Os dados operacionais de SST ficam restritos a esses perfis cadastrados na empresa.
+            <strong>Empresa de SST ({user?.empresaNome || 'Empresa vinculada'}):</strong> aqui você cadastra e gerencia{' '}
+            <strong>Especialistas SST</strong> e <strong>Médicos do Trabalho</strong> da sua equipe. Os representantes de{' '}
+            <strong>RH Empresa Cliente</strong> são criados ao cadastrar cada empresa cliente na tela <strong>Empresas Clientes</strong>.
           </div>
         )}
       </div>
@@ -391,17 +392,21 @@ export function UsuariosPage() {
       <div className="card">
         <Table
           columns={columns}
-          data={usuarios}
+          data={
+            isCompanyAdmin
+              ? usuarios.filter((u) => PERFIS_EMPRESA_FILTRO.includes(u.perfil))
+              : usuarios
+          }
           loading={loading}
           emptyTitle={
             isGlobalAdmin
               ? 'Nenhum administrador de T.I. encontrado'
-              : 'Nenhum usuário da empresa encontrado'
+              : 'Nenhum profissional de SST ou médico encontrado'
           }
           emptyDescription={
             isGlobalAdmin
               ? 'Cadastre outros Administradores (T.I.) quando necessário.'
-              : 'Cadastre contas de RH, Médico do Trabalho ou Especialista SST para sua empresa.'
+              : 'Cadastre Especialistas SST ou Médicos do Trabalho para sua empresa de SST.'
           }
         />
       </div>
@@ -449,12 +454,22 @@ export function UsuariosPage() {
         )}
 
         <form id="user-form" onSubmit={handleSave}>
-          <FormField label="Nome Completo" required error={fieldErrors.nome}>
+          <FormField
+            label="Nome Completo"
+            required
+            error={fieldErrors.nome}
+            hint={
+              isEditingSelf
+                ? 'Nome e e-mail vinculados à própria conta não podem ser alterados.'
+                : undefined
+            }
+          >
             <input
               type="text"
               className="form-control"
               value={form.nome}
               onChange={(e) => setForm({ ...form, nome: e.target.value })}
+              disabled={isEditingSelf}
               required
             />
           </FormField>
@@ -464,9 +479,11 @@ export function UsuariosPage() {
             required
             error={fieldErrors.email}
             hint={
-              editingUser
-                ? 'Ao alterar o e-mail, o novo endereço passa a valer para os próximos acessos.'
-                : undefined
+              isEditingSelf
+                ? 'Nome e e-mail vinculados à própria conta não podem ser alterados.'
+                : editingUser
+                  ? 'Ao alterar o e-mail, o novo endereço passa a valer para os próximos acessos.'
+                  : undefined
             }
           >
             <input
@@ -474,6 +491,7 @@ export function UsuariosPage() {
               className="form-control"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
+              disabled={isEditingSelf}
               required
             />
           </FormField>

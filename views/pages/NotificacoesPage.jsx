@@ -11,7 +11,9 @@ export function NotificacoesPage() {
   const { user } = useAuth();
   const isAdmin = user?.perfil === 'ADMINISTRADOR';
   const isAdminEmpresa = user?.perfil === 'ADMIN_EMPRESA';
-  const isContaAlert = isAdmin || isAdminEmpresa;
+  const isEspecialista = user?.perfil === 'ESPECIALISTA_SST';
+  const isMedico = user?.perfil === 'MEDICO_TRABALHO';
+  const isRh = user?.perfil === 'RH_EMPRESA';
   const toast = useToast();
 
   const [notificacoes, setNotificacoes] = useState([]);
@@ -70,30 +72,42 @@ export function NotificacoesPage() {
   };
 
   const getTipoLabel = (tipo) => {
-    if (!isContaAlert) return tipo;
+    if (!isAdmin) return tipo;
     if (tipo === 'URGENCIA') return 'Problema / Pendência';
-    if (tipo === 'PREVENTIVO') return isAdmin ? 'Configuração' : 'Aviso de Conta';
+    if (tipo === 'PREVENTIVO') return 'Configuração';
     return tipo;
   };
+
+  const tituloPagina = isAdmin
+    ? 'Notificações de Configuração e Problemas do Sistema'
+    : isAdminEmpresa
+      ? 'Notificações de Prazos e Gestão SST'
+      : isEspecialista
+        ? 'Notificações Técnicas e Movimentações'
+        : isRh
+          ? 'Notificações de Agendamentos e Documentos'
+          : isMedico
+            ? 'Notificações de Filas Médicas'
+            : 'Central de Notificações e Alertas';
+
+  const subtituloPagina = isAdmin
+    ? 'Acompanhe alertas sobre configurações globais, integrações (SMTP/IA) e possíveis problemas com empresas ou envios.'
+    : isAdminEmpresa
+      ? 'Alertas de perda de prazos, vencimentos críticos e contas vinculadas às empresas clientes e equipe SST.'
+      : isEspecialista
+        ? 'Vencimentos, documentos relacionados a você e informações de movimentação dos documentos enviados ao médico.'
+        : isRh
+          ? 'Finalizações relacionadas aos agendamentos, movimentações de documentos, exames e próximos vencimentos.'
+          : isMedico
+            ? 'Alertas sobre novos exames, laudos e documentos direcionados para sua fila de assinatura médica.'
+            : 'Acompanhe alertas preventivos e de urgência.';
 
   return (
     <div className="page-container">
       <div className="page-header">
         <div>
-          <h2>
-            {isAdmin
-              ? 'Notificações de Configuração e Problemas do Sistema'
-              : isAdminEmpresa
-                ? 'Alertas da Conta Principal da Empresa'
-                : 'Central de Notificações e Alertas'}
-          </h2>
-          <p className="page-subtitle">
-            {isAdmin
-              ? 'Acompanhe alertas sobre configurações globais, integrações (SMTP/IA) e possíveis problemas com empresas ou envios. Dados operacionais de SST e usuários internos pertencem exclusivamente às empresas.'
-              : isAdminEmpresa
-                ? 'Acompanhe pendências de criação dos usuários operacionais (RH, Médico do Trabalho e Especialista SST), primeiros acessos e falhas de e-mail da sua empresa.'
-                : 'Acompanhe alertas preventivos e de urgência sobre vencimentos de exames, documentos e fila de assinaturas.'}
-          </p>
+          <h2>{tituloPagina}</h2>
+          <p className="page-subtitle">{subtituloPagina}</p>
         </div>
         <button type="button" className="btn btn-secondary" onClick={handleMarkAllRead}>
           <CheckCheck size={17} /> Marcar todas como lidas
@@ -109,16 +123,12 @@ export function NotificacoesPage() {
             title={
               isAdmin
                 ? 'Nenhum problema de configuração'
-                : isAdminEmpresa
-                  ? 'Nenhuma pendência nas contas da empresa'
-                  : 'Nenhuma notificação registrada'
+                : 'Nenhuma notificação registrada'
             }
             description={
               isAdmin
-                ? 'As configurações globais, integrações e contas principais das empresas não apresentam pendências críticas no momento.'
-                : isAdminEmpresa
-                  ? 'Todos os perfis operacionais (RH, Médico do Trabalho e Especialista SST) estão ativos e sem falhas de acesso.'
-                  : 'Quando houver novos alertas de vencimento ou atualizações de fluxo, eles aparecerão aqui.'
+                ? 'As configurações globais, integrações e contas principais não apresentam pendências críticas no momento.'
+                : 'Quando houver novos alertas de prazos, filas ou movimentações, eles aparecerão aqui.'
             }
           />
         ) : (

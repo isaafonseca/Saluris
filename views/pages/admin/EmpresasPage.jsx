@@ -12,6 +12,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { api } from '../../api/client';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useEmpresa } from '../../context/EmpresaContext';
 import {
@@ -26,6 +27,7 @@ import { Badge } from '../../components/ui/Badge';
 import { FormField } from '../../components/ui/Common';
 
 export function EmpresasPage() {
+  const { isAdminEmpresa } = useAuth();
   const toast = useToast();
   const { reloadEmpresas } = useEmpresa();
 
@@ -130,7 +132,9 @@ export function EmpresasPage() {
       errs.cnpj = 'Informe um CNPJ válido com 14 dígitos.';
     }
     if ((!editing || editing.adminEmail || form.adminNome.trim()) && !form.adminEmail.trim()) {
-      errs.adminEmail = 'Informe o e-mail da Conta Principal da Empresa.';
+      errs.adminEmail = isAdminEmpresa
+        ? 'Informe o e-mail de login do representante de RH.'
+        : 'Informe o e-mail do Admin Empresa SST.';
     }
     if (Object.keys(errs).length > 0) {
       setFieldErrors(errs);
@@ -160,16 +164,27 @@ export function EmpresasPage() {
 
       toast.success(
         editing
-          ? 'Empresa e Conta Principal atualizadas com sucesso.'
-          : 'Empresa cadastrada e Conta Principal vinculada com sucesso.'
+          ? isAdminEmpresa
+            ? 'Empresa cliente e acesso do RH atualizados com sucesso.'
+            : 'Empresa SST e administrador atualizados com sucesso.'
+          : isAdminEmpresa
+            ? 'Empresa cliente cadastrada e credencial do RH criada com sucesso.'
+            : 'Empresa SST cadastrada e administrador vinculado com sucesso.'
       );
       if (res?.adminSenhaTemporaria) {
         setCreatedAdminInfo({
           acao: editing
-            ? 'Conta Principal da Empresa Atualizada'
-            : 'Conta Principal da Empresa Criada',
+            ? isAdminEmpresa
+              ? 'Acesso do RH Atualizado'
+              : 'Admin Empresa SST Atualizado'
+            : isAdminEmpresa
+              ? 'Representante de RH Criado'
+              : 'Admin Empresa SST Criado',
           empresa: res.nomeFantasia || res.razaoSocial || payload.razaoSocial,
-          nome: res.adminNome || form.adminNome.trim() || 'Administrador da Empresa',
+          nome:
+            res.adminNome ||
+            form.adminNome.trim() ||
+            (isAdminEmpresa ? 'Representante de RH' : 'Admin Empresa SST'),
           email: res.adminEmail || form.adminEmail.trim(),
           senhaTemporaria: res.adminSenhaTemporaria,
         });
@@ -233,15 +248,17 @@ export function EmpresasPage() {
       ),
     },
     {
-      header: 'Conta Principal (Admin)',
+      header: isAdminEmpresa ? 'Representante RH (Cliente)' : 'Admin Empresa SST',
       render: (e) =>
         e.adminEmail ? (
           <div>
-            <div style={{ fontWeight: 500 }}>{e.adminNome || 'Conta Principal da Empresa'}</div>
+            <div style={{ fontWeight: 500 }}>
+              {e.adminNome || (isAdminEmpresa ? 'RH Empresa Cliente' : 'Admin Empresa SST')}
+            </div>
             <div className="text-xs text-muted">{e.adminEmail}</div>
             {e.adminAtivo === false && (
               <div style={{ marginTop: 4 }}>
-                <Badge variant="danger">Conta Principal inativa</Badge>
+                <Badge variant="danger">Acesso inativo</Badge>
               </div>
             )}
           </div>
@@ -280,24 +297,29 @@ export function EmpresasPage() {
     <div className="page-container">
       <div className="page-header">
         <div>
-          <h2>Empresas Clientes</h2>
+          <h2>{isAdminEmpresa ? 'Empresas Clientes' : 'Empresas de SST'}</h2>
           <p className="page-subtitle">
-            Cadastre e verifique empresas clientes. Cada empresa é obrigatoriamente vinculada a um e-mail de Conta Principal da Empresa.
+            {isAdminEmpresa
+              ? 'Cadastre e gerencie as empresas clientes vinculadas à sua empresa de SST e crie o login de acesso do representante de RH.'
+              : 'Cadastre as empresas de SST na plataforma vinculando o respectivo Administrador da Empresa SST.'}
           </p>
         </div>
         <button type="button" className="btn btn-primary" onClick={openCreate}>
-          <Plus size={18} /> Nova Empresa
+          <Plus size={18} /> {isAdminEmpresa ? 'Nova Empresa Cliente' : 'Nova Empresa SST'}
         </button>
       </div>
 
       <div className="alert alert-info" style={{ marginBottom: '1rem' }}>
         <Info size={18} style={{ flexShrink: 0, marginTop: 2 }} />
-        <div>
-          <strong>Separação de responsabilidades:</strong> a T.I. (Administrador Global) cadastra empresas vinculando um e-mail de{' '}
-          <strong>Conta Principal da Empresa</strong> e gerencia apenas outros administradores de T.I. Os usuários internos da empresa (
-          <strong>RH</strong>, <strong>Médico do Trabalho</strong> e <strong>Especialista SST</strong>) são criados exclusivamente pela{' '}
-          <strong>Conta Principal da Empresa</strong>, e apenas esses perfis operacionais têm acesso aos dados de SST da empresa.
-        </div>
+        {isAdminEmpresa ? (
+          <div>
+            <strong>Vínculo Cliente ↔ SST:</strong> ao cadastrar uma <strong>Empresa Cliente</strong>, o sistema gera automaticamente o login e a senha temporária do representante de <strong>RH</strong>, responsável pelos dados dos colaboradores, estrutura da empresa e agendamentos de exames.
+          </div>
+        ) : (
+          <div>
+            <strong>Separação de responsabilidades:</strong> a T.I. cadastra apenas empresas de <strong>SST</strong> com seu Administrador principal. Cada empresa de SST cadastra sua equipe (Especialistas SST e Médicos) e suas Empresas Clientes com os respectivos representantes de RH.
+          </div>
+        )}
       </div>
 
       {createdAdminInfo && (
@@ -341,7 +363,15 @@ export function EmpresasPage() {
       <Modal
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editing ? 'Editar Empresa' : 'Nova Empresa'}
+        title={
+          editing
+            ? isAdminEmpresa
+              ? 'Editar Empresa Cliente'
+              : 'Editar Empresa SST'
+            : isAdminEmpresa
+              ? 'Nova Empresa Cliente'
+              : 'Nova Empresa SST'
+        }
         size="lg"
         footer={
           <>
@@ -474,30 +504,38 @@ export function EmpresasPage() {
               }}
             >
               <ShieldCheck size={18} />
-              <span>Conta Principal da Empresa (Administrador Vinculado)</span>
+              <span>
+                {isAdminEmpresa
+                  ? 'Representante de RH (Empresa Cliente)'
+                  : 'Administrador da Empresa SST'}
+              </span>
             </div>
 
             <p className="text-xs text-muted" style={{ marginBottom: '0.75rem' }}>
               {editing
-                ? 'Você pode editar o e-mail e o nome da Conta Principal vinculada a esta empresa, controlar se ela está ativa ou gerar uma nova senha temporária. Se o e-mail for alterado (ou vinculado agora), uma nova senha temporária será gerada automaticamente.'
-                : 'Ao cadastrar a empresa, será criada automaticamente a Conta Principal (perfil Conta Principal da Empresa) vinculada a este e-mail. Somente ela poderá criar os usuários de RH, Médico do Trabalho e Especialista SST da empresa.'}
+                ? isAdminEmpresa
+                  ? 'Edite o e-mail e o nome do representante de RH desta empresa cliente, ative/inative o acesso ou gere uma nova senha temporária.'
+                  : 'Edite o e-mail e o nome do Administrador da Empresa SST, controle se está ativo ou gere uma nova senha temporária.'
+                : isAdminEmpresa
+                  ? 'Ao cadastrar a empresa cliente, será criada automaticamente a conta do representante de RH com senha temporária para gestão de colaboradores, estrutura e agendamentos.'
+                  : 'Ao cadastrar a empresa de SST, será criada automaticamente a conta de Administrador da Empresa SST vinculada a este e-mail.'}
             </p>
 
             <div className="form-row">
               <FormField
-                label="E-mail da Conta Principal"
+                label={isAdminEmpresa ? 'E-mail de login do RH' : 'E-mail do Admin Empresa SST'}
                 required={!editing || !!editing?.adminEmail}
                 error={fieldErrors.adminEmail}
                 hint={
                   editing
                     ? 'Alterar o e-mail gera automaticamente nova senha temporária para o novo endereço.'
-                    : 'Receberá a senha temporária de acesso principal da empresa.'
+                    : 'Receberá a senha temporária de acesso.'
                 }
               >
                 <input
                   type="email"
                   className="form-control"
-                  placeholder="admin@empresa.com.br"
+                  placeholder={isAdminEmpresa ? 'rh@clientee.com.br' : 'admin@empresasst.com.br'}
                   value={form.adminEmail}
                   onChange={(e) => setForm({ ...form, adminEmail: e.target.value })}
                   required={!editing || !!editing?.adminEmail}
@@ -505,7 +543,7 @@ export function EmpresasPage() {
               </FormField>
 
               <FormField
-                label="Nome do Responsável (Conta Principal)"
+                label={isAdminEmpresa ? 'Nome do representante de RH' : 'Nome do Admin Empresa SST'}
                 error={fieldErrors.adminNome}
               >
                 <input
@@ -536,7 +574,11 @@ export function EmpresasPage() {
                     checked={form.adminAtivo}
                     onChange={(e) => setForm({ ...form, adminAtivo: e.target.checked })}
                   />
-                  <span>Conta Principal ativa (permitir acesso ao sistema)</span>
+                  <span>
+                    {isAdminEmpresa
+                      ? 'Representante de RH ativo (permitir acesso ao sistema)'
+                      : 'Admin Empresa SST ativo (permitir acesso ao sistema)'}
+                  </span>
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
                   <input
@@ -544,7 +586,11 @@ export function EmpresasPage() {
                     checked={form.redefinirSenhaAdmin}
                     onChange={(e) => setForm({ ...form, redefinirSenhaAdmin: e.target.checked })}
                   />
-                  <span>Gerar nova senha temporária e enviar por e-mail ao salvar</span>
+                  <span>
+                    {isAdminEmpresa
+                      ? 'Gerar nova senha temporária para o RH ao salvar'
+                      : 'Gerar nova senha temporária ao salvar'}
+                  </span>
                 </label>
               </div>
             )}

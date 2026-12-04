@@ -5,14 +5,16 @@ import { useAuth } from './AuthContext';
 const EmpresaContext = createContext(null);
 
 export function EmpresaProvider({ children }) {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, isSstUser } = useAuth();
   const [empresas, setEmpresas] = useState([]);
   const [selectedEmpresaId, setSelectedEmpresaIdState] = useState('');
   const [loadingEmpresas, setLoadingEmpresas] = useState(false);
 
+  const canSelectEmpresa = isAdmin || isSstUser;
+
   const loadEmpresas = useCallback(async () => {
     if (!user || user.deveTrocarSenha) return;
-    if (!isAdmin) {
+    if (!canSelectEmpresa) {
       setEmpresas([]);
       return;
     }
@@ -27,7 +29,7 @@ export function EmpresaProvider({ children }) {
     } finally {
       setLoadingEmpresas(false);
     }
-  }, [user, isAdmin]);
+  }, [user, canSelectEmpresa]);
 
   useEffect(() => {
     loadEmpresas();
@@ -38,9 +40,9 @@ export function EmpresaProvider({ children }) {
     setSelectedEmpresaIdState(val);
   }, []);
 
-  // Para ADMIN retorna a empresa selecionada no seletor; para demais perfis retorna a própria empresa
-  const activeEmpresaId = isAdmin ? (selectedEmpresaId || null) : (user?.empresaId || null);
-  const selectedEmpresa = isAdmin
+  // Para ADMIN e usuários da empresa SST retorna a empresa cliente selecionada (ou null para todas); para RH retorna a própria
+  const activeEmpresaId = canSelectEmpresa ? (selectedEmpresaId || null) : (user?.empresaId || null);
+  const selectedEmpresa = canSelectEmpresa
     ? empresas.find((e) => String(e.id) === String(selectedEmpresaId)) || null
     : null;
 

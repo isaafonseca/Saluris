@@ -15,10 +15,15 @@ import { MatrizExamesPage } from './pages/MatrizExamesPage';
 import { ColaboradoresPage } from './pages/ColaboradoresPage';
 import { ColaboradorDetalhePage } from './pages/ColaboradorDetalhePage';
 import { ExamesPage } from './pages/ExamesPage';
-import { DocumentosPage } from './pages/DocumentosPage';
-import { LaudosPage } from './pages/LaudosPage';
-import { AssinaturasPage } from './pages/AssinaturasPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { VolumetriaPage } from './pages/VolumetriaPage';
+import { FilasAtendimentoPage } from './pages/FilasAtendimentoPage';
+import { RelatoriosPage } from './pages/RelatoriosPage';
+import { FilaEspecialistaPage } from './pages/FilaEspecialistaPage';
+import { ConsultaRhPage } from './pages/ConsultaRhPage';
+import { FilaExamesMedicoPage } from './pages/FilaExamesMedicoPage';
+import { FilaLaudosMedicoPage } from './pages/FilaLaudosMedicoPage';
+import { HistoricoMedicoPage } from './pages/HistoricoMedicoPage';
 import { AgenteIAPage } from './pages/AgenteIAPage';
 import { NotificacoesPage } from './pages/NotificacoesPage';
 
@@ -87,7 +92,7 @@ export default function App() {
         >
           <Route path="/" element={<HomeRedirect />} />
 
-          {/* Admin T.I. e Conta Principal da Empresa */}
+          {/* Gestão de Usuários e Empresas */}
           <Route
             path="/usuarios"
             element={
@@ -99,7 +104,7 @@ export default function App() {
           <Route
             path="/empresas"
             element={
-              <ProtectedRoute allowedRoles={['ADMINISTRADOR']}>
+              <ProtectedRoute allowedRoles={['ADMINISTRADOR', 'ADMIN_EMPRESA']}>
                 <EmpresasPage />
               </ProtectedRoute>
             }
@@ -113,41 +118,73 @@ export default function App() {
             }
           />
 
-          {/* Dashboard */}
+          {/* Dashboard Geral (Admin SST, Especialista SST, RH Cliente) */}
           <Route
             path="/dashboard"
             element={
-              <ProtectedRoute allowedRoles={['ESPECIALISTA_SST', 'RH_EMPRESA']}>
+              <ProtectedRoute allowedRoles={['ADMIN_EMPRESA', 'ESPECIALISTA_SST', 'RH_EMPRESA']}>
                 <DashboardPage />
               </ProtectedRoute>
             }
           />
 
-          {/* Estrutura */}
+          {/* Páginas exclusivas do Administrador da Empresa SST */}
           <Route
-            path="/estrutura"
+            path="/volumetria"
             element={
-              <ProtectedRoute allowedRoles={['ESPECIALISTA_SST', 'RH_EMPRESA']}>
-                <EstruturaPage />
+              <ProtectedRoute allowedRoles={['ADMIN_EMPRESA']}>
+                <VolumetriaPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/filas-atendimento"
+            element={
+              <ProtectedRoute allowedRoles={['ADMIN_EMPRESA']}>
+                <FilasAtendimentoPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/relatorios"
+            element={
+              <ProtectedRoute allowedRoles={['ADMIN_EMPRESA']}>
+                <RelatoriosPage />
               </ProtectedRoute>
             }
           />
 
-          {/* Matriz de Exames */}
+          {/* Páginas exclusivas do Especialista SST */}
           <Route
             path="/matriz-exames"
             element={
-              <ProtectedRoute allowedRoles={['ESPECIALISTA_SST', 'RH_EMPRESA']}>
+              <ProtectedRoute allowedRoles={['ESPECIALISTA_SST']}>
                 <MatrizExamesPage />
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/fila-especialista"
+            element={
+              <ProtectedRoute allowedRoles={['ESPECIALISTA_SST']}>
+                <FilaEspecialistaPage />
+              </ProtectedRoute>
+            }
+          />
 
-          {/* Colaboradores */}
+          {/* Páginas exclusivas do RH da Empresa Cliente */}
+          <Route
+            path="/estrutura"
+            element={
+              <ProtectedRoute allowedRoles={['RH_EMPRESA']}>
+                <EstruturaPage />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/colaboradores"
             element={
-              <ProtectedRoute allowedRoles={['RH_EMPRESA', 'ESPECIALISTA_SST']}>
+              <ProtectedRoute allowedRoles={['RH_EMPRESA']}>
                 <ColaboradoresPage />
               </ProtectedRoute>
             }
@@ -155,53 +192,55 @@ export default function App() {
           <Route
             path="/colaboradores/:id"
             element={
-              <ProtectedRoute allowedRoles={['RH_EMPRESA', 'ESPECIALISTA_SST']}>
+              <ProtectedRoute allowedRoles={['RH_EMPRESA']}>
                 <ColaboradorDetalhePage />
               </ProtectedRoute>
             }
           />
-
-          {/* Exames */}
           <Route
-            path="/exames"
+            path="/consulta-documentos"
             element={
-              <ProtectedRoute allowedRoles={['RH_EMPRESA', 'ESPECIALISTA_SST']}>
+              <ProtectedRoute allowedRoles={['RH_EMPRESA']}>
+                <ConsultaRhPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/agendamentos"
+            element={
+              <ProtectedRoute allowedRoles={['RH_EMPRESA']}>
                 <ExamesPage />
               </ProtectedRoute>
             }
           />
 
-          {/* Documentos SST */}
+          {/* Páginas exclusivas do Médico do Trabalho */}
           <Route
-            path="/documentos"
-            element={
-              <ProtectedRoute allowedRoles={['ESPECIALISTA_SST', 'RH_EMPRESA']}>
-                <DocumentosPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* Laudos */}
-          <Route
-            path="/laudos"
-            element={
-              <ProtectedRoute allowedRoles={['ESPECIALISTA_SST', 'MEDICO_TRABALHO', 'RH_EMPRESA']}>
-                <LaudosPage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* Assinaturas (Médico) */}
-          <Route
-            path="/assinaturas"
+            path="/assinaturas-exames"
             element={
               <ProtectedRoute allowedRoles={['MEDICO_TRABALHO']}>
-                <AssinaturasPage />
+                <FilaExamesMedicoPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/assinaturas-laudos"
+            element={
+              <ProtectedRoute allowedRoles={['MEDICO_TRABALHO']}>
+                <FilaLaudosMedicoPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/historico-medico"
+            element={
+              <ProtectedRoute allowedRoles={['MEDICO_TRABALHO']}>
+                <HistoricoMedicoPage />
               </ProtectedRoute>
             }
           />
 
-          {/* Agente IA */}
+          {/* Assistente IA (Especialista SST e RH Empresa Cliente) */}
           <Route
             path="/ia"
             element={
@@ -211,8 +250,9 @@ export default function App() {
             }
           />
 
-          {/* Notificações */}
+          {/* Conta e Notificações (todos os usuários) */}
           <Route path="/notificacoes" element={<NotificacoesPage />} />
+          <Route path="/minha-conta" element={<TrocarSenhaPage />} />
 
           <Route path="*" element={<HomeRedirect />} />
         </Route>

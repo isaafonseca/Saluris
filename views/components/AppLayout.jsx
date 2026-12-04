@@ -19,7 +19,11 @@ import {
   Menu,
   X,
   CheckCheck,
-  KeyRound,
+  UserCog,
+  Activity,
+  Download,
+  Clock,
+  ClipboardList,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useEmpresa } from '../context/EmpresaContext';
@@ -119,59 +123,101 @@ export function AppLayout() {
 
   const menuSections = [
     {
-      title: 'Gestão e Operação',
+      title: 'Gestão SST',
       items: [
         {
           to: '/dashboard',
-          label: 'Dashboard & Relatórios',
+          label: 'Dashboard Geral',
           icon: LayoutDashboard,
-          roles: ['ESPECIALISTA_SST', 'RH_EMPRESA'],
+          roles: ['ADMIN_EMPRESA', 'ESPECIALISTA_SST', 'RH_EMPRESA'],
         },
         {
-          to: '/assinaturas',
-          label: 'Fila de Assinaturas',
-          icon: PenTool,
-          roles: ['MEDICO_TRABALHO'],
+          to: '/volumetria',
+          label: 'Volumetria e Qualidade',
+          icon: Activity,
+          roles: ['ADMIN_EMPRESA'],
         },
         {
-          to: '/estrutura',
-          label: 'Estrutura da Empresa',
-          icon: Network,
-          roles: ['ESPECIALISTA_SST', 'RH_EMPRESA'],
+          to: '/filas-atendimento',
+          label: 'Agendamentos e Filas',
+          icon: ClipboardList,
+          roles: ['ADMIN_EMPRESA'],
+        },
+        {
+          to: '/relatorios',
+          label: 'Relatórios e Exportação',
+          icon: Download,
+          roles: ['ADMIN_EMPRESA'],
+        },
+        {
+          to: '/empresas',
+          label: 'Empresas Clientes',
+          icon: Building2,
+          roles: ['ADMIN_EMPRESA'],
+        },
+        {
+          to: '/usuarios',
+          label: 'Equipe SST e Médicos',
+          icon: Users,
+          roles: ['ADMIN_EMPRESA'],
         },
         {
           to: '/matriz-exames',
           label: 'Matriz de Periodicidade',
           icon: CalendarClock,
-          roles: ['ESPECIALISTA_SST', 'RH_EMPRESA'],
+          roles: ['ESPECIALISTA_SST'],
+        },
+        {
+          to: '/fila-especialista',
+          label: 'Fila de Tratamento',
+          icon: ClipboardList,
+          roles: ['ESPECIALISTA_SST'],
+        },
+        {
+          to: '/estrutura',
+          label: 'Estrutura da Empresa',
+          icon: Network,
+          roles: ['RH_EMPRESA'],
         },
         {
           to: '/colaboradores',
           label: 'Colaboradores',
           icon: UserCheck,
-          roles: ['RH_EMPRESA', 'ESPECIALISTA_SST'],
+          roles: ['RH_EMPRESA'],
         },
         {
-          to: '/exames',
-          label: 'Exames Ocupacionais',
-          icon: Stethoscope,
-          roles: ['RH_EMPRESA', 'ESPECIALISTA_SST'],
-        },
-        {
-          to: '/documentos',
-          label: 'Documentos SST',
+          to: '/consulta-documentos',
+          label: 'Documentos, Laudos e Exames',
           icon: FileText,
-          roles: ['ESPECIALISTA_SST', 'RH_EMPRESA'],
+          roles: ['RH_EMPRESA'],
         },
         {
-          to: '/laudos',
-          label: 'Laudos Técnicos',
+          to: '/agendamentos',
+          label: 'Agendamentos',
+          icon: Stethoscope,
+          roles: ['RH_EMPRESA'],
+        },
+        {
+          to: '/assinaturas-exames',
+          label: 'Fila de Exames',
+          icon: PenTool,
+          roles: ['MEDICO_TRABALHO'],
+        },
+        {
+          to: '/assinaturas-laudos',
+          label: 'Fila de Laudos e Documentos',
           icon: FileCheck2,
-          roles: ['ESPECIALISTA_SST', 'MEDICO_TRABALHO', 'RH_EMPRESA'],
+          roles: ['MEDICO_TRABALHO'],
+        },
+        {
+          to: '/historico-medico',
+          label: 'Histórico Geral',
+          icon: Clock,
+          roles: ['MEDICO_TRABALHO'],
         },
         {
           to: '/ia',
-          label: 'Assistente Normativo IA',
+          label: perfil === 'ESPECIALISTA_SST' ? 'Assistente Normativo' : 'Assistente de IA',
           icon: Bot,
           roles: ['ESPECIALISTA_SST', 'RH_EMPRESA'],
         },
@@ -182,7 +228,7 @@ export function AppLayout() {
       items: [
         {
           to: '/empresas',
-          label: 'Empresas',
+          label: 'Empresas de SST',
           icon: Building2,
           roles: ['ADMINISTRADOR'],
         },
@@ -201,30 +247,19 @@ export function AppLayout() {
       ],
     },
     {
-      title: 'Conta Principal da Empresa',
-      items: [
-        {
-          to: '/usuarios',
-          label: 'Usuários da Empresa',
-          icon: Users,
-          roles: ['ADMIN_EMPRESA'],
-        },
-      ],
-    },
-    {
       title: 'Conta',
       items: [
         {
           to: '/notificacoes',
-          label: 'Notificações',
+          label: perfil === 'MEDICO_TRABALHO' ? 'Notificações de Filas' : 'Notificações',
           icon: Bell,
           roles: ['ADMINISTRADOR', 'ADMIN_EMPRESA', 'ESPECIALISTA_SST', 'MEDICO_TRABALHO', 'RH_EMPRESA'],
           badge: unreadCount > 0 ? unreadCount : null,
         },
         {
-          to: '/trocar-senha',
-          label: 'Alterar Senha',
-          icon: KeyRound,
+          to: '/minha-conta',
+          label: 'Minha Conta',
+          icon: UserCog,
           roles: ['ADMINISTRADOR', 'ADMIN_EMPRESA', 'ESPECIALISTA_SST', 'MEDICO_TRABALHO', 'RH_EMPRESA'],
         },
       ],

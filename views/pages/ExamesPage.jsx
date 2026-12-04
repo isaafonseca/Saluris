@@ -312,9 +312,9 @@ export function ExamesPage() {
     <div className="page-container">
       <div className="page-header">
         <div>
-          <h2>Exames Ocupacionais</h2>
+          <h2>Agendamentos de Exames</h2>
           <p className="page-subtitle">
-            Monitore os prazos de validade, agende exames periódicos e envie os resultados em PDF para homologação médica.
+            Agende os exames ocupacionais dos colaboradores vinculados à empresa cliente e envie os resultados em PDF para análise médica.
           </p>
         </div>
       </div>

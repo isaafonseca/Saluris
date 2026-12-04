@@ -7,10 +7,10 @@ import { FormField } from '../components/ui/Common';
 
 const DEMO_ACCOUNTS = [
   { label: 'Admin (T.I.)', email: 'admin@saluris.com.br' },
-  { label: 'Conta Principal Empresa', email: 'empresa@saluris.com.br' },
+  { label: 'Admin Empresa SST', email: 'empresa@saluris.com.br' },
   { label: 'Especialista SST', email: 'especialista@saluris.com.br' },
   { label: 'Médico do Trabalho', email: 'medico@saluris.com.br' },
-  { label: 'RH / Empresa', email: 'rh@saluris.com.br' },
+  { label: 'RH Empresa Cliente', email: 'rh@saluris.com.br' },
 ];
 
 export function LoginPage() {
