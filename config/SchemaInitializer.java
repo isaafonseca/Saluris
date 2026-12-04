@@ -64,6 +64,21 @@ public class SchemaInitializer implements ApplicationRunner {
     }
 
     private void garantirMigracoesAdicionais(Connection conn) throws SQLException {
+        if (tabelaExiste(conn, "empresas")) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("""
+                        ALTER TABLE empresas ADD COLUMN IF NOT EXISTS tipo VARCHAR(15) NOT NULL DEFAULT 'SST';
+                        ALTER TABLE empresas ADD COLUMN IF NOT EXISTS empresa_sst_id BIGINT;
+                        ALTER TABLE empresas DROP CONSTRAINT IF EXISTS ck_empresas_tipo;
+                        ALTER TABLE empresas ADD CONSTRAINT ck_empresas_tipo CHECK (tipo IN ('SST', 'CLIENTE'));
+                        ALTER TABLE empresas DROP CONSTRAINT IF EXISTS ck_empresas_tipo_sst;
+                        ALTER TABLE empresas ADD CONSTRAINT ck_empresas_tipo_sst CHECK (
+                            (tipo = 'SST' AND empresa_sst_id IS NULL)
+                            OR (tipo = 'CLIENTE' AND empresa_sst_id IS NOT NULL)
+                        );
+                        """);
+            }
+        }
         if (tabelaExiste(conn, "envios_email")) {
             try (Statement st = conn.createStatement()) {
                 st.execute("ALTER TABLE envios_email ALTER COLUMN status TYPE VARCHAR(25);");
@@ -90,21 +105,79 @@ public class SchemaInitializer implements ApplicationRunner {
                         """);
             }
         }
+        if (tabelaExiste(conn, "matriz_exames")) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("""
+                        ALTER TABLE matriz_exames DROP CONSTRAINT IF EXISTS fk_matriz_configurado_por;
+                        ALTER TABLE matriz_exames ADD CONSTRAINT fk_matriz_configurado_por
+                            FOREIGN KEY (configurado_por) REFERENCES usuarios (id) ON DELETE RESTRICT;
+                        """);
+            }
+        }
+        if (tabelaExiste(conn, "exames")) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("""
+                        ALTER TABLE exames ADD COLUMN IF NOT EXISTS especialista_id BIGINT;
+                        ALTER TABLE exames DROP CONSTRAINT IF EXISTS fk_exames_medico;
+                        ALTER TABLE exames ADD CONSTRAINT fk_exames_medico
+                            FOREIGN KEY (medico_id) REFERENCES usuarios (id) ON DELETE RESTRICT;
+                        """);
+            }
+        }
         if (tabelaExiste(conn, "documentos")) {
             try (Statement st = conn.createStatement()) {
                 st.execute("""
                         ALTER TABLE documentos ADD COLUMN IF NOT EXISTS colaborador_id BIGINT;
                         ALTER TABLE documentos ADD COLUMN IF NOT EXISTS medico_id BIGINT;
+                        ALTER TABLE documentos ADD COLUMN IF NOT EXISTS especialista_id BIGINT;
                         ALTER TABLE documentos ADD COLUMN IF NOT EXISTS sigilo_medico BOOLEAN NOT NULL DEFAULT FALSE;
                         ALTER TABLE documentos ADD COLUMN IF NOT EXISTS validado_sst BOOLEAN NOT NULL DEFAULT TRUE;
                         ALTER TABLE documentos ADD COLUMN IF NOT EXISTS validado_por BIGINT;
                         ALTER TABLE documentos ADD COLUMN IF NOT EXISTS validado_em TIMESTAMPTZ;
+                        ALTER TABLE documentos DROP CONSTRAINT IF EXISTS fk_documentos_medico;
+                        ALTER TABLE documentos ADD CONSTRAINT fk_documentos_medico
+                            FOREIGN KEY (medico_id) REFERENCES usuarios (id) ON DELETE RESTRICT;
+                        ALTER TABLE documentos DROP CONSTRAINT IF EXISTS fk_documentos_validado_por;
+                        ALTER TABLE documentos ADD CONSTRAINT fk_documentos_validado_por
+                            FOREIGN KEY (validado_por) REFERENCES usuarios (id) ON DELETE RESTRICT;
+                        ALTER TABLE documentos DROP CONSTRAINT IF EXISTS fk_documentos_enviado_por;
+                        ALTER TABLE documentos ADD CONSTRAINT fk_documentos_enviado_por
+                            FOREIGN KEY (enviado_por) REFERENCES usuarios (id) ON DELETE RESTRICT;
                         """);
             }
         }
         if (tabelaExiste(conn, "laudos")) {
             try (Statement st = conn.createStatement()) {
-                st.execute("ALTER TABLE laudos ADD COLUMN IF NOT EXISTS sigilo_medico BOOLEAN NOT NULL DEFAULT FALSE;");
+                st.execute("""
+                        ALTER TABLE laudos ADD COLUMN IF NOT EXISTS sigilo_medico BOOLEAN NOT NULL DEFAULT FALSE;
+                        ALTER TABLE laudos DROP CONSTRAINT IF EXISTS fk_laudos_criado_por;
+                        ALTER TABLE laudos ADD CONSTRAINT fk_laudos_criado_por
+                            FOREIGN KEY (criado_por) REFERENCES usuarios (id) ON DELETE RESTRICT;
+                        ALTER TABLE laudos DROP CONSTRAINT IF EXISTS fk_laudos_medico;
+                        ALTER TABLE laudos ADD CONSTRAINT fk_laudos_medico
+                            FOREIGN KEY (medico_id) REFERENCES usuarios (id) ON DELETE RESTRICT;
+                        """);
+            }
+        }
+        if (tabelaExiste(conn, "notificacoes")) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("""
+                        ALTER TABLE notificacoes DROP CONSTRAINT IF EXISTS fk_notif_usuario;
+                        ALTER TABLE notificacoes ADD CONSTRAINT fk_notif_usuario
+                            FOREIGN KEY (usuario_id) REFERENCES usuarios (id) ON DELETE CASCADE;
+                        ALTER TABLE notificacoes DROP CONSTRAINT IF EXISTS fk_notif_exame;
+                        ALTER TABLE notificacoes ADD CONSTRAINT fk_notif_exame
+                            FOREIGN KEY (exame_id) REFERENCES exames (id) ON DELETE CASCADE;
+                        ALTER TABLE notificacoes DROP CONSTRAINT IF EXISTS fk_notif_documento;
+                        ALTER TABLE notificacoes ADD CONSTRAINT fk_notif_documento
+                            FOREIGN KEY (documento_id) REFERENCES documentos (id) ON DELETE CASCADE;
+                        ALTER TABLE notificacoes DROP CONSTRAINT IF EXISTS fk_notif_laudo;
+                        ALTER TABLE notificacoes ADD CONSTRAINT fk_notif_laudo
+                            FOREIGN KEY (laudo_id) REFERENCES laudos (id) ON DELETE CASCADE;
+                        ALTER TABLE notificacoes DROP CONSTRAINT IF EXISTS fk_notif_colaborador;
+                        ALTER TABLE notificacoes ADD CONSTRAINT fk_notif_colaborador
+                            FOREIGN KEY (colaborador_id) REFERENCES colaboradores (id) ON DELETE CASCADE;
+                        """);
             }
         }
     }

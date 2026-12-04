@@ -2,6 +2,8 @@ package br.com.saluris.service;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 
@@ -66,7 +68,20 @@ public class NotificacaoService {
             return adminSistemaNotificacaoService.listarParaAdminGlobal(usuarioId, pageable);
         }
         if (TenantContext.isAdminEmpresa()) {
-            return adminSistemaNotificacaoService.listarParaEmpresaAdmin(TenantContext.exigirEmpresaId(), usuarioId, pageable);
+            Long empresaSstId = TenantContext.exigirEmpresaId();
+            List<NotificacaoResponse> persistidas = notificacaoRepository
+                    .findByUsuarioIdOrderByCriadoEmDesc(usuarioId, Pageable.unpaged())
+                    .stream()
+                    .map(NotificacaoService::paraResposta)
+                    .toList();
+            List<NotificacaoResponse> sistema = adminSistemaNotificacaoService
+                    .listarAlertasEmpresaAdmin(empresaSstId, usuarioId);
+            List<NotificacaoResponse> combinadas = new ArrayList<>(persistidas.size() + sistema.size());
+            combinadas.addAll(persistidas);
+            combinadas.addAll(sistema);
+            combinadas.sort(Comparator.comparing(NotificacaoResponse::criadoEm,
+                    Comparator.nullsLast(Comparator.reverseOrder())));
+            return AdminSistemaNotificacaoService.paginarRespostas(combinadas, pageable);
         }
         Page<Notificacao> page = notificacaoRepository.findByUsuarioIdOrderByCriadoEmDesc(usuarioId, pageable);
         return PageResponse.de(page, NotificacaoService::paraResposta);
@@ -79,7 +94,8 @@ public class NotificacaoService {
             return adminSistemaNotificacaoService.contarNaoLidasAdminGlobal(usuarioId);
         }
         if (TenantContext.isAdminEmpresa()) {
-            return adminSistemaNotificacaoService.contarNaoLidasEmpresaAdmin(TenantContext.exigirEmpresaId(), usuarioId);
+            return notificacaoRepository.countByUsuarioIdAndLidaFalse(usuarioId)
+                    + adminSistemaNotificacaoService.contarNaoLidasEmpresaAdmin(TenantContext.exigirEmpresaId(), usuarioId);
         }
         return notificacaoRepository.countByUsuarioIdAndLidaFalse(usuarioId);
     }
@@ -91,7 +107,7 @@ public class NotificacaoService {
             adminSistemaNotificacaoService.marcarComoLidaAdminGlobal(usuarioId, id);
             return;
         }
-        if (TenantContext.isAdminEmpresa()) {
+        if (TenantContext.isAdminEmpresa() && id != null && id < 0) {
             adminSistemaNotificacaoService.marcarComoLidaEmpresaAdmin(TenantContext.exigirEmpresaId(), usuarioId, id);
             return;
         }
@@ -108,6 +124,7 @@ public class NotificacaoService {
             return;
         }
         if (TenantContext.isAdminEmpresa()) {
+            notificacaoRepository.marcarTodasComoLidas(usuarioId, OffsetDateTime.now());
             adminSistemaNotificacaoService.marcarTodasComoLidasEmpresaAdmin(TenantContext.exigirEmpresaId(), usuarioId);
             return;
         }

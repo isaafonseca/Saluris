@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,6 +17,7 @@ import br.com.saluris.domain.entity.MatrizExame;
 import br.com.saluris.domain.entity.Setor;
 import br.com.saluris.domain.entity.TipoExame;
 import br.com.saluris.domain.entity.Usuario;
+import br.com.saluris.domain.enums.Perfil;
 import br.com.saluris.exception.ConflitoException;
 import br.com.saluris.exception.RecursoNaoEncontradoException;
 import br.com.saluris.exception.RegraNegocioException;
@@ -26,6 +28,7 @@ import br.com.saluris.repository.MatrizExameRepository;
 import br.com.saluris.repository.SetorRepository;
 import br.com.saluris.repository.TipoExameRepository;
 import br.com.saluris.repository.UsuarioRepository;
+import br.com.saluris.security.UsuarioPrincipal;
 import br.com.saluris.shared.util.ValidadeCalculator;
 import br.com.saluris.tenant.TenantContext;
 import jakarta.validation.constraints.Max;
@@ -48,7 +51,13 @@ public class MatrizExameService {
             @Min(value = 6, message = "A periodicidade mínima é de 6 meses")
             @Max(value = 24, message = "A periodicidade máxima é de 24 meses")
             Integer periodicidadeMeses,
-            Boolean obrigatorio) {
+            Boolean obrigatorio,
+            Long empresaId) {
+
+        public MatrizCreateRequest(Long funcaoId, Long setorId, Long tipoExameId,
+                Integer periodicidadeMeses, Boolean obrigatorio) {
+            this(funcaoId, setorId, tipoExameId, periodicidadeMeses, obrigatorio, null);
+        }
     }
 
     public record MatrizUpdateRequest(
@@ -114,10 +123,13 @@ public class MatrizExameService {
     @Transactional(readOnly = true)
     public List<MatrizExameResponse> listar(Long empresaIdParam, Long funcaoId, Long setorId) {
         Long empresaId = TenantContext.resolverEmpresaIdOpcional(empresaIdParam);
+        UsuarioPrincipal atual = TenantContext.exigirUsuario();
         List<MatrizExame> base = empresaId != null
                 ? matrizRepository.findByEmpresaIdOrderByFuncaoNomeAscSetorNomeAscTipoExameNomeAsc(empresaId)
                 : matrizRepository.findAll();
         return base.stream()
+                .filter(m -> atual.getPerfil() != Perfil.ESPECIALISTA_SST
+                        || (m.getConfiguradoPor() != null && m.getConfiguradoPor().getId().equals(atual.getId())))
                 .filter(m -> funcaoId == null || m.getFuncao().getId().equals(funcaoId))
                 .filter(m -> setorId == null || m.getSetor().getId().equals(setorId))
                 .map(MatrizExameService::paraResposta)
@@ -127,10 +139,18 @@ public class MatrizExameService {
     @Transactional
     public ResultadoMatrizResponse criar(MatrizCreateRequest req) {
         validarPeriodicidade(req.periodicidadeMeses());
-        Long empresaId = TenantContext.resolverEmpresaId(null);
-
-        Funcao funcao = funcaoRepository.findByIdAndEmpresaId(req.funcaoId(), empresaId)
-                .orElseThrow(() -> new RecursoNaoEncontradoException("Função não encontrada na empresa."));
+        Funcao funcao;
+        Long empresaId;
+        if (req.empresaId() != null) {
+            empresaId = TenantContext.resolverEmpresaId(req.empresaId());
+            funcao = funcaoRepository.findByIdAndEmpresaId(req.funcaoId(), empresaId)
+                    .orElseThrow(() -> new RecursoNaoEncontradoException("Função não encontrada na empresa."));
+        } else {
+            funcao = funcaoRepository.findById(req.funcaoId())
+                    .orElseThrow(() -> new RecursoNaoEncontradoException("Função não encontrada na empresa."));
+            TenantContext.exigirMesmaEmpresa(funcao.getEmpresaId());
+            empresaId = funcao.getEmpresaId();
+        }
         Setor setor = setorRepository.findByIdAndEmpresaId(req.setorId(), empresaId)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Setor não encontrado na empresa."));
         TipoExame tipoExame = tipoExameRepository.findById(req.tipoExameId())
@@ -167,9 +187,8 @@ public class MatrizExameService {
     @Transactional
     public ResultadoMatrizResponse atualizar(Long id, MatrizUpdateRequest req) {
         validarPeriodicidade(req.periodicidadeMeses());
-        Long empresaId = TenantContext.resolverEmpresaId(null);
-        MatrizExame m = matrizRepository.findByIdAndEmpresaId(id, empresaId)
-                .orElseThrow(() -> new RecursoNaoEncontradoException("Configuração da matriz não encontrada."));
+        MatrizExame m = buscarDoEspecialista(id);
+        Long empresaId = m.getEmpresaId();
 
         Usuario autor = usuarioRepository.findById(TenantContext.exigirUsuario().getId())
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Usuário não encontrado."));
@@ -190,9 +209,8 @@ public class MatrizExameService {
 
     @Transactional
     public void excluir(Long id) {
-        Long empresaId = TenantContext.resolverEmpresaId(null);
-        MatrizExame m = matrizRepository.findByIdAndEmpresaId(id, empresaId)
-                .orElseThrow(() -> new RecursoNaoEncontradoException("Configuração da matriz não encontrada."));
+        MatrizExame m = buscarDoEspecialista(id);
+        Long empresaId = m.getEmpresaId();
         String funcaoNome = m.getFuncao().getNome();
         String setorNome = m.getSetor().getNome();
         String tipoExameNome = m.getTipoExame().getNome();
@@ -224,6 +242,7 @@ public class MatrizExameService {
                     LocalDate base = exameService.obterDataBaseRecalculo(ex);
                     LocalDate novoVencimento = base.plusMonths(m.getPeriodicidadeMeses());
                     ex.setMatrizExame(m);
+                    ex.setEspecialistaResponsavel(m.getConfiguradoPor());
                     ex.setPeriodicidadeMeses(m.getPeriodicidadeMeses());
                     ex.setDataVencimento(novoVencimento);
                     ex.setStatusValidade(ValidadeCalculator.classificar(novoVencimento, hoje));
@@ -236,6 +255,19 @@ public class MatrizExameService {
             }
         }
         return afetados;
+    }
+
+    private MatrizExame buscarDoEspecialista(Long id) {
+        MatrizExame m = matrizRepository.findById(id)
+                .orElseThrow(() -> new RecursoNaoEncontradoException("Configuração da matriz não encontrada."));
+        TenantContext.exigirMesmaEmpresa(m.getEmpresaId());
+        UsuarioPrincipal atual = TenantContext.exigirUsuario();
+        if (atual.getPerfil() == Perfil.ESPECIALISTA_SST
+                && (m.getConfiguradoPor() == null || !m.getConfiguradoPor().getId().equals(atual.getId()))) {
+            throw new AccessDeniedException(
+                    "Acesso negado: esta regra da matriz de periodicidade está vinculada a outro Especialista em SST.");
+        }
+        return m;
     }
 
     private static void validarPeriodicidade(Integer meses) {

@@ -23,7 +23,7 @@ public class TenantEntityListener {
                 .ifPresent(u -> {
                     if (escopo.getEmpresaId() == null) {
                         escopo.setEmpresaId(u.getEmpresaId());
-                    } else if (!escopo.getEmpresaId().equals(u.getEmpresaId())) {
+                    } else if (!u.podeAcessarEmpresa(escopo.getEmpresaId())) {
                         throw new AccessDeniedException("Acesso negado a dados de outra empresa.");
                     }
                 });

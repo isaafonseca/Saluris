@@ -3,10 +3,12 @@ package br.com.saluris.service;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,11 +17,13 @@ import br.com.saluris.domain.entity.Empresa;
 import br.com.saluris.domain.entity.Usuario;
 import br.com.saluris.domain.enums.Perfil;
 import br.com.saluris.domain.enums.PorteEmpresa;
+import br.com.saluris.domain.enums.TipoEmpresa;
 import br.com.saluris.exception.ConflitoException;
 import br.com.saluris.exception.RecursoNaoEncontradoException;
 import br.com.saluris.exception.RegraNegocioException;
 import br.com.saluris.repository.EmpresaRepository;
 import br.com.saluris.repository.UsuarioRepository;
+import br.com.saluris.security.UsuarioPrincipal;
 import br.com.saluris.shared.validation.Cnpj;
 import br.com.saluris.shared.validation.DocumentosBr;
 import br.com.saluris.tenant.TenantContext;
@@ -74,19 +78,29 @@ public class EmpresaService {
             String adminEmail,
             String adminNome,
             Boolean adminAtivo,
-            String adminSenhaTemporaria) {
+            String adminSenhaTemporaria,
+            TipoEmpresa tipo,
+            Long empresaSstId) {
 
         public EmpresaResponse(Long id, String cnpj, String razaoSocial, String nomeFantasia, String setorAtuacao,
                 PorteEmpresa porte, String contatoNome, String emailContato, String telefone, boolean ativa) {
             this(id, cnpj, razaoSocial, nomeFantasia, setorAtuacao, porte, contatoNome, emailContato, telefone, ativa,
-                    null, null, null, null, null);
+                    null, null, null, null, null, null, null);
         }
 
         public EmpresaResponse(Long id, String cnpj, String razaoSocial, String nomeFantasia, String setorAtuacao,
                 PorteEmpresa porte, String contatoNome, String emailContato, String telefone, boolean ativa,
                 String adminEmail, String adminNome, String adminSenhaTemporaria) {
             this(id, cnpj, razaoSocial, nomeFantasia, setorAtuacao, porte, contatoNome, emailContato, telefone, ativa,
-                    null, adminEmail, adminNome, null, adminSenhaTemporaria);
+                    null, adminEmail, adminNome, null, adminSenhaTemporaria, null, null);
+        }
+
+        public EmpresaResponse(Long id, String cnpj, String razaoSocial, String nomeFantasia, String setorAtuacao,
+                PorteEmpresa porte, String contatoNome, String emailContato, String telefone, boolean ativa,
+                Long adminUsuarioId, String adminEmail, String adminNome, Boolean adminAtivo,
+                String adminSenhaTemporaria) {
+            this(id, cnpj, razaoSocial, nomeFantasia, setorAtuacao, porte, contatoNome, emailContato, telefone, ativa,
+                    adminUsuarioId, adminEmail, adminNome, adminAtivo, adminSenhaTemporaria, null, null);
         }
     }
 
@@ -113,21 +127,29 @@ public class EmpresaService {
 
     @Transactional(readOnly = true)
     public List<EmpresaResponse> listar() {
-        List<Empresa> lista = empresaRepository.findAll(Sort.by(Sort.Direction.ASC, "razaoSocial"));
-        Map<Long, Usuario> admins = carregarAdminsPrincipaisVisiveis();
+        UsuarioPrincipal atual = TenantContext.exigirUsuario();
+        List<Empresa> lista;
+        if (atual.isAdministrador()) {
+            lista = empresaRepository.findAll(Sort.by(Sort.Direction.ASC, "razaoSocial"));
+        } else if (atual.isUsuarioSst()) {
+            lista = empresaRepository.findByEmpresaSstIdOrderByRazaoSocialAsc(atual.getEmpresaSstId());
+        } else {
+            lista = empresaRepository.findById(atual.getEmpresaId()).map(List::of).orElse(List.of());
+        }
+        Map<Long, Usuario> representantes = carregarRepresentantesVisiveis();
         return lista.stream()
-                .map(e -> paraResposta(e, admins.get(e.getId()), null))
+                .map(e -> paraResposta(e, representantes.get(e.getId()), null))
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public EmpresaResponse buscar(Long id) {
         Empresa e = buscarEntidade(id);
-        Usuario admin = podeVerContaPrincipal()
-                ? usuarioRepository.findFirstByEmpresaIdAndPerfilOrderByIdAsc(e.getId(), Perfil.ADMIN_EMPRESA)
+        Usuario principal = podeVerContaPrincipal()
+                ? usuarioRepository.findFirstByEmpresaIdAndPerfilOrderByIdAsc(e.getId(), perfilPrincipalPara(e))
                         .orElse(null)
                 : null;
-        return paraResposta(e, admin, null);
+        return paraResposta(e, principal, null);
     }
 
     @Transactional
@@ -136,42 +158,56 @@ public class EmpresaService {
         if (empresaRepository.existsByCnpj(cnpj)) {
             throw new ConflitoException("Já existe uma empresa cadastrada com este CNPJ.");
         }
+        boolean ehAdminSst = TenantContext.isAdminEmpresa();
+        if (!TenantContext.isAdministrador() && !ehAdminSst) {
+            throw new AccessDeniedException("Sem permissão para cadastrar empresas.");
+        }
         if (form.adminEmail() == null || form.adminEmail().isBlank()) {
-            throw new RegraNegocioException(
-                    "Informe o e-mail da Conta Principal (Administrador da Empresa) vinculada a esta empresa.");
+            throw new RegraNegocioException(ehAdminSst
+                    ? "Informe o e-mail do representante de RH da Empresa Cliente."
+                    : "Informe o e-mail da Conta Principal (Administrador da Empresa de SST).");
         }
         String adminEmail = form.adminEmail().trim().toLowerCase(Locale.ROOT);
-        if (usuarioRepository.existsByEmailIgnoreCase(adminEmail)) {
-            throw new ConflitoException("Já existe um usuário cadastrado com este e-mail de administrador.");
+        if (usuarioRepository.existsGlobalByEmailIgnoreCase(adminEmail)) {
+            throw new ConflitoException("Já existe um usuário cadastrado com este e-mail.");
         }
 
         Empresa e = new Empresa();
         preencher(e, form, cnpj);
+        if (ehAdminSst) {
+            e.setTipo(TipoEmpresa.CLIENTE);
+            e.setEmpresaSstId(TenantContext.exigirEmpresaPropriaId());
+        } else {
+            e.setTipo(TipoEmpresa.SST);
+            e.setEmpresaSstId(null);
+        }
         Empresa salva = empresaRepository.save(e);
 
-        String adminNome = resolverNomeAdminEmpresa(form.adminNome(), salva);
+        Perfil perfilConta = ehAdminSst ? Perfil.RH_EMPRESA : Perfil.ADMIN_EMPRESA;
+        String adminNome = resolverNomeAdminEmpresa(form.adminNome(), salva, ehAdminSst);
         String senhaTemporaria = UsuarioService.gerarSenhaTemporaria();
-        Usuario adminEmpresa = new Usuario();
-        adminEmpresa.setEmpresaId(salva.getId());
-        adminEmpresa.setNome(adminNome);
-        adminEmpresa.setEmail(adminEmail);
-        adminEmpresa.setPerfil(Perfil.ADMIN_EMPRESA);
-        adminEmpresa.setSenhaHash(passwordEncoder.encode(senhaTemporaria));
-        adminEmpresa.setDeveTrocarSenha(true);
-        adminEmpresa.setAtivo(form.adminAtivo() == null || form.adminAtivo());
-        Usuario adminSalvo = usuarioRepository.save(adminEmpresa);
+        Usuario responsavel = new Usuario();
+        responsavel.setEmpresaId(salva.getId());
+        responsavel.setNome(adminNome);
+        responsavel.setEmail(adminEmail);
+        responsavel.setPerfil(perfilConta);
+        responsavel.setSenhaHash(passwordEncoder.encode(senhaTemporaria));
+        responsavel.setDeveTrocarSenha(true);
+        responsavel.setAtivo(form.adminAtivo() == null || form.adminAtivo());
+        Usuario respSalvo = usuarioRepository.save(responsavel);
 
         auditoriaService.registrar("CRIAR_EMPRESA", "empresas", salva.getId(), salva.getId(),
-                Map.of("cnpj", cnpj, "razaoSocial", salva.getRazaoSocial(), "adminEmail", adminEmail));
+                Map.of("cnpj", cnpj, "razaoSocial", salva.getRazaoSocial(),
+                        "tipo", salva.getTipo().name(), "responsavelEmail", adminEmail));
 
-        enfileirarEmailCredenciaisAdminEmpresa(adminSalvo, salva, senhaTemporaria, true);
+        enfileirarEmailCredenciaisAdminEmpresa(respSalvo, salva, senhaTemporaria, true);
 
-        return paraResposta(salva, adminSalvo, senhaTemporaria);
+        return paraResposta(salva, respSalvo, senhaTemporaria);
     }
 
     @Transactional
     public EmpresaResponse atualizar(Long id, EmpresaForm form) {
-        Empresa e = buscarEntidade(id);
+        Empresa e = buscarEmpresaGerenciavel(id);
         String cnpj = DocumentosBr.somenteDigitos(form.cnpj());
         empresaRepository.findByCnpj(cnpj)
                 .filter(outra -> !outra.getId().equals(id))
@@ -183,13 +219,15 @@ public class EmpresaService {
         AdminSyncResult sync = sincronizarAdminPrincipal(e, form);
         String adminEmailLog = sync.admin() != null ? sync.admin().getEmail() : "";
         auditoriaService.registrar("ATUALIZAR_EMPRESA", "empresas", e.getId(), e.getId(),
-                Map.of("cnpj", cnpj, "razaoSocial", e.getRazaoSocial(), "adminEmail", adminEmailLog));
+                Map.of("cnpj", cnpj, "razaoSocial", e.getRazaoSocial(), "responsavelEmail", adminEmailLog));
         return paraResposta(e, sync.admin(), sync.senhaTemporaria());
     }
 
     private AdminSyncResult sincronizarAdminPrincipal(Empresa e, EmpresaForm form) {
+        Perfil perfilConta = perfilPrincipalPara(e);
+        boolean ehCliente = e.getTipo() == TipoEmpresa.CLIENTE;
         Usuario adminAtual = usuarioRepository
-                .findFirstByEmpresaIdAndPerfilOrderByIdAsc(e.getId(), Perfil.ADMIN_EMPRESA)
+                .findFirstByEmpresaIdAndPerfilOrderByIdAsc(e.getId(), perfilConta)
                 .orElse(null);
 
         String novoEmail = (form.adminEmail() != null && !form.adminEmail().isBlank())
@@ -200,15 +238,15 @@ public class EmpresaService {
             if (novoEmail == null) {
                 return new AdminSyncResult(null, null);
             }
-            if (usuarioRepository.existsByEmailIgnoreCase(novoEmail)) {
-                throw new ConflitoException("Já existe um usuário cadastrado com este e-mail de administrador.");
+            if (usuarioRepository.existsGlobalByEmailIgnoreCase(novoEmail)) {
+                throw new ConflitoException("Já existe um usuário cadastrado com este e-mail.");
             }
             String senhaTemporaria = UsuarioService.gerarSenhaTemporaria();
             Usuario novoAdmin = new Usuario();
             novoAdmin.setEmpresaId(e.getId());
-            novoAdmin.setNome(resolverNomeAdminEmpresa(form.adminNome(), e));
+            novoAdmin.setNome(resolverNomeAdminEmpresa(form.adminNome(), e, ehCliente));
             novoAdmin.setEmail(novoEmail);
-            novoAdmin.setPerfil(Perfil.ADMIN_EMPRESA);
+            novoAdmin.setPerfil(perfilConta);
             novoAdmin.setSenhaHash(passwordEncoder.encode(senhaTemporaria));
             novoAdmin.setDeveTrocarSenha(true);
             novoAdmin.setAtivo(form.adminAtivo() == null || form.adminAtivo());
@@ -218,23 +256,21 @@ public class EmpresaService {
         }
 
         if (form.adminEmail() != null && novoEmail == null) {
-            throw new RegraNegocioException("Informe o e-mail da Conta Principal da Empresa.");
+            throw new RegraNegocioException("Informe o e-mail do responsável da empresa.");
         }
 
         boolean emailAlterado = false;
         if (novoEmail != null) {
             final Long adminId = adminAtual.getId();
-            usuarioRepository.findByEmailIgnoreCase(novoEmail)
-                    .filter(outro -> !outro.getId().equals(adminId))
-                    .ifPresent(outro -> {
-                        throw new ConflitoException("Já existe outro usuário cadastrado com este e-mail.");
-                    });
+            if (usuarioRepository.existsGlobalByEmailIgnoreCaseAndIdNot(novoEmail, adminId)) {
+                throw new ConflitoException("Já existe outro usuário cadastrado com este e-mail.");
+            }
             emailAlterado = !novoEmail.equalsIgnoreCase(adminAtual.getEmail());
             adminAtual.setEmail(novoEmail);
         }
 
         if (form.adminNome() != null && !form.adminNome().isBlank()) {
-            adminAtual.setNome(resolverNomeAdminEmpresa(form.adminNome(), e));
+            adminAtual.setNome(resolverNomeAdminEmpresa(form.adminNome(), e, ehCliente));
         }
         if (form.adminAtivo() != null) {
             adminAtual.setAtivo(form.adminAtivo());
@@ -254,17 +290,21 @@ public class EmpresaService {
 
     private void enfileirarEmailCredenciaisAdminEmpresa(Usuario adminSalvo, Empresa empresa,
             String senhaTemporaria, boolean criacaoInicial) {
+        boolean ehCliente = empresa.getTipo() == TipoEmpresa.CLIENTE;
         String assunto = criacaoInicial
-                ? "[Saluris IA] Conta Principal da Empresa criada"
-                : "[Saluris IA] Credenciais da Conta Principal da Empresa";
-        String intro = criacaoInicial
-                ? "A empresa " + empresa.getRazaoSocial()
-                        + " foi cadastrada no sistema Saluris IA e vinculada ao seu e-mail como Conta Principal da Empresa.\n"
-                : "Os dados ou credenciais da Conta Principal da empresa " + empresa.getRazaoSocial()
-                        + " foram atualizados no sistema Saluris IA.\n";
+                ? (ehCliente ? "[Saluris IA] Acesso do RH da Empresa Cliente criado"
+                        : "[Saluris IA] Conta Principal da Empresa SST criada")
+                : "[Saluris IA] Credenciais de acesso atualizadas";
+        String intro = ehCliente
+                ? "A empresa cliente " + empresa.getRazaoSocial()
+                        + " foi cadastrada no sistema Saluris IA com o seu acesso de RH.\n"
+                : (criacaoInicial
+                        ? "A empresa de SST " + empresa.getRazaoSocial()
+                                + " foi cadastrada no sistema Saluris IA e vinculada ao seu e-mail como Conta Principal.\n"
+                        : "Os dados ou credenciais da Conta Principal da empresa " + empresa.getRazaoSocial()
+                                + " foram atualizados no sistema Saluris IA.\n");
         String corpoEmail = "Olá, " + adminSalvo.getNome() + "!\n\n"
                 + intro
-                + "Apenas esta conta principal tem acesso para criar e gerenciar os usuários internos da empresa (RH, Médico do Trabalho e Especialista SST).\n\n"
                 + "E-mail de acesso: " + adminSalvo.getEmail() + "\n"
                 + "Senha temporária: " + senhaTemporaria + "\n\n"
                 + "No primeiro acesso você deverá definir uma senha definitiva.";
@@ -273,7 +313,7 @@ public class EmpresaService {
 
     @Transactional
     public EmpresaResponse alterarAtiva(Long id, boolean ativa) {
-        Empresa e = buscarEntidade(id);
+        Empresa e = buscarEmpresaGerenciavel(id);
         e.setAtiva(ativa);
         auditoriaService.registrar(ativa ? "ATIVAR_EMPRESA" : "DESATIVAR_EMPRESA", "empresas", e.getId(), e.getId(),
                 Map.of("ativa", ativa));
@@ -282,16 +322,20 @@ public class EmpresaService {
 
     @Transactional
     public void excluir(Long id) {
-        Empresa e = buscarEntidade(id);
+        Empresa e = buscarEmpresaGerenciavel(id);
         String cnpj = e.getCnpj();
         String razaoSocial = e.getRazaoSocial();
         try {
+            if (e.getTipo() == TipoEmpresa.SST && !empresaRepository.findIdsByEmpresaSstId(e.getId()).isEmpty()) {
+                throw new RegraNegocioException(
+                        "Não é possível excluir uma Empresa de SST que possui empresas clientes vinculadas.");
+            }
             List<Usuario> usuariosDaEmpresa = usuarioRepository.filtrar(e.getId(), null);
-            boolean possuiOperacionais = usuariosDaEmpresa.stream()
-                    .anyMatch(u -> u.getPerfil().isOperacionalEmpresa());
+            boolean possuiOperacionais = e.getTipo() == TipoEmpresa.SST
+                    && usuariosDaEmpresa.stream().anyMatch(u -> u.getPerfil().isOperacionalEmpresa());
             if (possuiOperacionais) {
                 throw new RegraNegocioException(
-                        "Não é possível excluir a empresa porque ela possui usuários operacionais ou registros de SST vinculados. Desative a empresa para preservar o histórico legal.");
+                        "Não é possível excluir a empresa porque ela possui usuários operacionais vinculados. Desative a empresa para preservar o histórico legal.");
             }
             if (!usuariosDaEmpresa.isEmpty()) {
                 usuarioRepository.deleteAll(usuariosDaEmpresa);
@@ -307,6 +351,22 @@ public class EmpresaService {
         }
     }
 
+    private Empresa buscarEmpresaGerenciavel(Long id) {
+        Empresa e = buscarEntidade(id);
+        if (TenantContext.isAdministrador()) {
+            return e;
+        }
+        if (TenantContext.isAdminEmpresa()) {
+            Long minhaSstId = TenantContext.exigirEmpresaPropriaId();
+            if (e.getTipo() != TipoEmpresa.CLIENTE || !Objects.equals(e.getEmpresaSstId(), minhaSstId)) {
+                throw new AccessDeniedException(
+                        "O Administrador da Empresa SST gerencia apenas as empresas clientes vinculadas à sua empresa.");
+            }
+            return e;
+        }
+        throw new AccessDeniedException("Sem permissão para gerenciar empresas.");
+    }
+
     @Transactional(readOnly = true)
     public Empresa buscarEntidade(Long id) {
         List<Empresa> visiveis = empresaRepository.findAll();
@@ -316,26 +376,35 @@ public class EmpresaService {
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Empresa não encontrada."));
     }
 
-    private Map<Long, Usuario> carregarAdminsPrincipaisVisiveis() {
+    private Map<Long, Usuario> carregarRepresentantesVisiveis() {
         if (!podeVerContaPrincipal()) {
             return Map.of();
         }
-        return usuarioRepository.findByPerfil(Perfil.ADMIN_EMPRESA).stream()
+        Map<Long, Usuario> mapa = usuarioRepository.findByPerfil(Perfil.ADMIN_EMPRESA).stream()
                 .filter(u -> u.getEmpresaId() != null)
                 .collect(Collectors.toMap(
                         Usuario::getEmpresaId,
                         u -> u,
                         (a, b) -> (a.getId() != null && b.getId() != null && a.getId() <= b.getId()) ? a : b));
+        usuarioRepository.findByPerfil(Perfil.RH_EMPRESA).stream()
+                .filter(u -> u.getEmpresaId() != null)
+                .forEach(u -> mapa.putIfAbsent(u.getEmpresaId(), u));
+        return mapa;
+    }
+
+    private static Perfil perfilPrincipalPara(Empresa e) {
+        return e.getTipo() == TipoEmpresa.CLIENTE ? Perfil.RH_EMPRESA : Perfil.ADMIN_EMPRESA;
     }
 
     private static boolean podeVerContaPrincipal() {
         return TenantContext.isAdministrador() || TenantContext.isAdminEmpresa();
     }
 
-    private static String resolverNomeAdminEmpresa(String informado, Empresa empresa) {
+    private static String resolverNomeAdminEmpresa(String informado, Empresa empresa, boolean ehCliente) {
+        String prefixo = ehCliente ? "RH — " : "Admin — ";
         String base = (informado != null && !informado.isBlank())
                 ? informado.trim()
-                : "Admin — " + (empresa.getNomeFantasia() != null && !empresa.getNomeFantasia().isBlank()
+                : prefixo + (empresa.getNomeFantasia() != null && !empresa.getNomeFantasia().isBlank()
                         ? empresa.getNomeFantasia()
                         : empresa.getRazaoSocial());
         return base.length() <= 150 ? base : base.substring(0, 150);
@@ -372,6 +441,8 @@ public class EmpresaService {
                 adminPrincipal != null ? adminPrincipal.getEmail() : null,
                 adminPrincipal != null ? adminPrincipal.getNome() : null,
                 adminPrincipal != null ? adminPrincipal.isAtivo() : null,
-                senhaTemporaria);
+                senhaTemporaria,
+                e.getTipo(),
+                e.getEmpresaSstId());
     }
 }

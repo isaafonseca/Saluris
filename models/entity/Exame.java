@@ -46,6 +46,11 @@ public class Exame extends TenantAuditableEntity {
     @JoinColumn(name = "matriz_exame_id")
     private MatrizExame matrizExame;
 
+    /** Especialista em SST vinculado/responsável pelo acompanhamento deste exame. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "especialista_id")
+    private Usuario especialistaResponsavel;
+
     @Column(name = "periodicidade_meses", nullable = false)
     private Integer periodicidadeMeses;
 
@@ -118,14 +123,22 @@ public class Exame extends TenantAuditableEntity {
     }
 
     public void homologar(Usuario medico) {
+        homologar(medico, null);
+    }
+
+    public void homologar(Usuario medico, Long empresaSstId) {
         exigirAguardandoAssinatura();
-        this.assinatura = AssinaturaMedica.assinadaPor(medico, getEmpresaId());
+        this.assinatura = AssinaturaMedica.assinadaPor(medico, getEmpresaId(), empresaSstId);
         this.statusFluxo = StatusFluxoExame.HOMOLOGADO;
     }
 
     public void recusar(Usuario medico, String justificativa) {
+        recusar(medico, null, justificativa);
+    }
+
+    public void recusar(Usuario medico, Long empresaSstId, String justificativa) {
         exigirAguardandoAssinatura();
-        this.assinatura = AssinaturaMedica.recusadaPor(medico, getEmpresaId(), justificativa);
+        this.assinatura = AssinaturaMedica.recusadaPor(medico, getEmpresaId(), empresaSstId, justificativa);
         this.statusFluxo = StatusFluxoExame.REVISADO_PENDENTE;
     }
 

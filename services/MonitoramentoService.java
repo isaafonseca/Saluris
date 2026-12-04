@@ -1,6 +1,7 @@
 package br.com.saluris.service;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -21,6 +22,7 @@ import br.com.saluris.domain.enums.StatusFluxoExame;
 import br.com.saluris.domain.enums.StatusValidade;
 import br.com.saluris.domain.enums.TipoNotificacao;
 import br.com.saluris.repository.DocumentoRepository;
+import br.com.saluris.repository.EmpresaRepository;
 import br.com.saluris.repository.ExameRepository;
 import br.com.saluris.repository.MatrizExameRepository;
 import br.com.saluris.repository.UsuarioRepository;
@@ -44,6 +46,7 @@ public class MonitoramentoService {
 
     private final ExameRepository exameRepository;
     private final DocumentoRepository documentoRepository;
+    private final EmpresaRepository empresaRepository;
     private final MatrizExameRepository matrizRepository;
     private final UsuarioRepository usuarioRepository;
     private final NotificacaoService notificacaoService;
@@ -51,12 +54,14 @@ public class MonitoramentoService {
 
     public MonitoramentoService(ExameRepository exameRepository,
             DocumentoRepository documentoRepository,
+            EmpresaRepository empresaRepository,
             MatrizExameRepository matrizRepository,
             UsuarioRepository usuarioRepository,
             NotificacaoService notificacaoService,
             AuditoriaService auditoriaService) {
         this.exameRepository = exameRepository;
         this.documentoRepository = documentoRepository;
+        this.empresaRepository = empresaRepository;
         this.matrizRepository = matrizRepository;
         this.usuarioRepository = usuarioRepository;
         this.notificacaoService = notificacaoService;
@@ -107,8 +112,12 @@ public class MonitoramentoService {
                         String msgInc = "O exame '" + ex.getTipoExame().getNome() + "' do colaborador " + colab.getNome()
                                 + " está sem periodicidade configurada na matriz para a combinação Função '"
                                 + colab.getFuncao().getNome() + "' + Setor '" + colab.getSetor().getNome() + "'.";
-                        List<Usuario> especialistas = usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
-                                ex.getEmpresaId(), Set.of(Perfil.ESPECIALISTA_SST));
+                        Long empresaSstId = resolverEmpresaSst(ex.getEmpresaId());
+                        List<Usuario> especialistas = ex.getEspecialistaResponsavel() != null
+                                && ex.getEspecialistaResponsavel().isAtivo()
+                                ? List.of(ex.getEspecialistaResponsavel())
+                                : usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
+                                        empresaSstId, Set.of(Perfil.ESPECIALISTA_SST));
                         for (Usuario esp : especialistas) {
                             if (notificacaoService.registrarAlertaInconsistenciaExame(esp, ex, hoje, tituloInc, msgInc)) {
                                 notificacoesCriadas++;
@@ -148,8 +157,20 @@ public class MonitoramentoService {
                             : "O exame " + ex.getTipoExame().getNome() + " do colaborador " + ex.getColaborador().getNome()
                                     + " vencerá em " + ex.getDataVencimento() + " (faltam " + marco + " dias).";
 
-                    List<Usuario> responsaveis = usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
-                            ex.getEmpresaId(), Set.of(Perfil.RH_EMPRESA, Perfil.ESPECIALISTA_SST));
+                    Long empresaSstId = resolverEmpresaSst(ex.getEmpresaId());
+                    List<Usuario> responsaveis = new ArrayList<>(
+                            usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
+                                    ex.getEmpresaId(), Set.of(Perfil.RH_EMPRESA)));
+                    if (ex.getEspecialistaResponsavel() != null && ex.getEspecialistaResponsavel().isAtivo()) {
+                        responsaveis.add(ex.getEspecialistaResponsavel());
+                    } else {
+                        responsaveis.addAll(usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
+                                empresaSstId, Set.of(Perfil.ESPECIALISTA_SST)));
+                    }
+                    if (marco == 0 || marco <= 7) {
+                        responsaveis.addAll(usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
+                                empresaSstId, Set.of(Perfil.ADMIN_EMPRESA)));
+                    }
                     for (Usuario u : responsaveis) {
                         if (notificacaoService.registrarAlertaExame(u, ex, marco, hoje, titulo, msg)) {
                             notificacoesCriadas++;
@@ -204,16 +225,28 @@ public class MonitoramentoService {
                             : "O documento " + sigla + " (" + d.getTitulo() + ", v" + d.getVersao()
                                     + ") vencerá em " + d.getDataValidade() + " (faltam " + marco + " dias).";
 
+                    Long empresaSstId = resolverEmpresaSst(d.getEmpresaId());
                     List<Usuario> responsaveis;
                     if (d.isSigiloMedico()) {
                         Usuario medico = d.getMedicoResponsavel();
                         responsaveis = (medico != null && medico.isAtivo())
                                 ? List.of(medico)
                                 : usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
-                                        d.getEmpresaId(), Set.of(Perfil.MEDICO_TRABALHO));
+                                        empresaSstId, Set.of(Perfil.MEDICO_TRABALHO));
                     } else {
-                        responsaveis = usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
-                                d.getEmpresaId(), Set.of(Perfil.RH_EMPRESA, Perfil.ESPECIALISTA_SST));
+                        responsaveis = new ArrayList<>(
+                                usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
+                                        d.getEmpresaId(), Set.of(Perfil.RH_EMPRESA)));
+                        if (d.getEspecialistaResponsavel() != null && d.getEspecialistaResponsavel().isAtivo()) {
+                            responsaveis.add(d.getEspecialistaResponsavel());
+                        } else {
+                            responsaveis.addAll(usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
+                                    empresaSstId, Set.of(Perfil.ESPECIALISTA_SST)));
+                        }
+                        if (marco == 0 || marco <= 7) {
+                            responsaveis.addAll(usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
+                                    empresaSstId, Set.of(Perfil.ADMIN_EMPRESA)));
+                        }
                     }
                     for (Usuario u : responsaveis) {
                         if (notificacaoService.registrarAlertaDocumento(u, d, marco, hoje, titulo, msg)) {
@@ -232,5 +265,9 @@ public class MonitoramentoService {
 
         return new ResultadoMonitoramentoResponse(
                 examesAtualizados, documentosAtualizados, notificacoesCriadas, notificacoesCriadas);
+    }
+
+    private Long resolverEmpresaSst(Long empresaClienteId) {
+        return empresaRepository.findEmpresaSstIdById(empresaClienteId).orElse(empresaClienteId);
     }
 }

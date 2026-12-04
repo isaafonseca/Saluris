@@ -14,11 +14,13 @@ import org.springframework.transaction.annotation.Transactional;
 import br.com.saluris.domain.entity.Empresa;
 import br.com.saluris.domain.entity.Usuario;
 import br.com.saluris.domain.enums.Perfil;
+import br.com.saluris.domain.enums.TipoEmpresa;
 import br.com.saluris.exception.ConflitoException;
 import br.com.saluris.exception.RecursoNaoEncontradoException;
 import br.com.saluris.exception.RegraNegocioException;
 import br.com.saluris.repository.EmpresaRepository;
 import br.com.saluris.repository.UsuarioRepository;
+import br.com.saluris.security.UsuarioPrincipal;
 import br.com.saluris.tenant.TenantContext;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -114,14 +116,15 @@ public class UsuarioService {
                     .toList();
         }
         if (TenantContext.isAdminEmpresa()) {
-            Long minhaEmpresaId = TenantContext.exigirEmpresaId();
-            if (empresaId != null && !empresaId.equals(minhaEmpresaId)) {
+            UsuarioPrincipal atual = TenantContext.exigirUsuario();
+            Long empresaFiltro = empresaId != null ? empresaId : atual.getEmpresaSstId();
+            if (!atual.podeAcessarEmpresa(empresaFiltro)) {
                 throw new AccessDeniedException("Acesso negado a usuários de outra empresa.");
             }
             if (perfil == Perfil.ADMINISTRADOR) {
                 throw new AccessDeniedException("Acesso negado ao perfil de Administrador global.");
             }
-            return usuarioRepository.filtrar(minhaEmpresaId, perfil)
+            return usuarioRepository.filtrar(empresaFiltro, perfil)
                     .stream()
                     .filter(u -> u.getPerfil() != Perfil.ADMINISTRADOR)
                     .map(this::paraResposta)
@@ -145,15 +148,27 @@ public class UsuarioService {
             }
             empresaIdAlvo = null;
         } else if (TenantContext.isAdminEmpresa()) {
-            Long minhaEmpresaId = TenantContext.exigirEmpresaId();
-            if (req.empresaId() != null && !req.empresaId().equals(minhaEmpresaId)) {
-                throw new AccessDeniedException("Acesso negado: não é permitido criar usuários em outra empresa.");
-            }
-            if (!req.perfil().isOperacionalEmpresa()) {
+            Long minhaSstId = TenantContext.exigirEmpresaPropriaId();
+            if (req.perfil() == Perfil.ESPECIALISTA_SST || req.perfil() == Perfil.MEDICO_TRABALHO) {
+                if (req.empresaId() != null && !req.empresaId().equals(minhaSstId)) {
+                    throw new AccessDeniedException(
+                            "Especialistas SST e Médicos do Trabalho devem pertencer à sua Empresa de SST.");
+                }
+                empresaIdAlvo = minhaSstId;
+            } else if (req.perfil() == Perfil.RH_EMPRESA) {
+                if (req.empresaId() == null) {
+                    throw new RegraNegocioException(
+                            "Selecione a Empresa Cliente para vincular o usuário de RH.");
+                }
+                Empresa cliente = empresaRepository.findByIdAndEmpresaSstId(req.empresaId(), minhaSstId)
+                        .filter(emp -> emp.getTipo() == TipoEmpresa.CLIENTE)
+                        .orElseThrow(() -> new RegraNegocioException(
+                                "Usuários de RH devem ser vinculados a uma Empresa Cliente cadastrada pela sua empresa de SST."));
+                empresaIdAlvo = cliente.getId();
+            } else {
                 throw new RegraNegocioException(
-                        "A Conta Principal da Empresa cria apenas perfis operacionais da empresa (Especialista SST, Médico do Trabalho e RH).");
+                        "A Conta Principal da Empresa SST cria apenas Especialistas SST, Médicos do Trabalho ou representantes de RH de Empresas Clientes.");
             }
-            empresaIdAlvo = minhaEmpresaId;
         } else {
             throw new AccessDeniedException("Sem permissão para criar usuários.");
         }
@@ -189,6 +204,18 @@ public class UsuarioService {
     @Transactional
     public UsuarioResponse atualizar(Long id, UsuarioUpdateRequest req) {
         Usuario u = buscarUsuarioGerenciavel(id);
+        UsuarioPrincipal atual = TenantContext.exigirUsuario();
+        if (u.getId().equals(atual.getId())) {
+            if (!u.getNome().equals(req.nome().trim())) {
+                throw new RegraNegocioException(
+                        "Não é permitido alterar o nome vinculado à própria conta de usuário.");
+            }
+            if (req.email() != null && !req.email().isBlank()
+                    && !u.getEmail().equalsIgnoreCase(req.email().trim())) {
+                throw new RegraNegocioException(
+                        "Não é permitido alterar o e-mail vinculado à própria conta de usuário.");
+            }
+        }
         Long empresaIdAlvo;
         if (TenantContext.isAdministrador()) {
             if (req.perfil() != Perfil.ADMINISTRADOR) {
@@ -196,13 +223,17 @@ public class UsuarioService {
             }
             empresaIdAlvo = null;
         } else {
-            empresaIdAlvo = TenantContext.exigirEmpresaId();
+            empresaIdAlvo = u.getEmpresaId();
             if (u.getPerfil() == Perfil.ADMIN_EMPRESA && req.perfil() != Perfil.ADMIN_EMPRESA) {
-                throw new RegraNegocioException("Não é permitido alterar o perfil da Conta Principal da Empresa.");
+                throw new RegraNegocioException("Não é permitido alterar o perfil da Conta Principal da Empresa SST.");
             }
-            if (u.getPerfil() != Perfil.ADMIN_EMPRESA && !req.perfil().isOperacionalEmpresa()) {
+            if (u.getPerfil() == Perfil.RH_EMPRESA && req.perfil() != Perfil.RH_EMPRESA) {
+                throw new RegraNegocioException("Não é permitido alterar o perfil do representante de RH da Empresa Cliente.");
+            }
+            if ((u.getPerfil() == Perfil.ESPECIALISTA_SST || u.getPerfil() == Perfil.MEDICO_TRABALHO)
+                    && req.perfil() != Perfil.ESPECIALISTA_SST && req.perfil() != Perfil.MEDICO_TRABALHO) {
                 throw new RegraNegocioException(
-                        "Selecione um perfil operacional da empresa (Especialista SST, Médico do Trabalho ou RH).");
+                        "Usuários da Empresa SST devem possuir perfil Especialista SST ou Médico do Trabalho.");
             }
         }
 
@@ -275,8 +306,9 @@ public class UsuarioService {
             return u;
         }
         if (TenantContext.isAdminEmpresa()) {
-            Long minhaEmpresaId = TenantContext.exigirEmpresaId();
-            Usuario u = usuarioRepository.findByIdAndEmpresaId(id, minhaEmpresaId)
+            UsuarioPrincipal atual = TenantContext.exigirUsuario();
+            Usuario u = usuarioRepository.findById(id)
+                    .filter(usr -> atual.podeAcessarEmpresa(usr.getEmpresaId()))
                     .orElseThrow(() -> new RecursoNaoEncontradoException("Usuário não encontrado."));
             if (u.getPerfil() == Perfil.ADMINISTRADOR) {
                 throw new AccessDeniedException("Acesso negado.");

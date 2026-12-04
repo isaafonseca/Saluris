@@ -1,6 +1,7 @@
 package br.com.saluris.service;
 
 import java.time.LocalDate;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -8,6 +9,7 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import br.com.saluris.domain.entity.Documento;
 import br.com.saluris.domain.entity.Exame;
 import br.com.saluris.domain.entity.Laudo;
 import br.com.saluris.domain.entity.MatrizExame;
@@ -18,6 +20,8 @@ import br.com.saluris.domain.enums.StatusLaudo;
 import br.com.saluris.domain.enums.TipoNotificacao;
 import br.com.saluris.exception.RecursoNaoEncontradoException;
 import br.com.saluris.exception.RegraNegocioException;
+import br.com.saluris.repository.DocumentoRepository;
+import br.com.saluris.repository.EmpresaRepository;
 import br.com.saluris.repository.ExameRepository;
 import br.com.saluris.repository.LaudoRepository;
 import br.com.saluris.repository.MatrizExameRepository;
@@ -45,8 +49,21 @@ public class AssinaturaService {
             List<ExameService.ExameResponse> exames) {
     }
 
+    public record FilaLaudosEDocumentosResponse(
+            List<LaudoService.LaudoResponse> laudos,
+            List<DocumentoService.DocumentoResponse> documentos) {
+    }
+
+    public record HistoricoMedicoResponse(
+            List<LaudoService.LaudoResponse> laudos,
+            List<ExameService.ExameResponse> exames,
+            List<DocumentoService.DocumentoResponse> documentos) {
+    }
+
     private final LaudoRepository laudoRepository;
     private final ExameRepository exameRepository;
+    private final DocumentoRepository documentoRepository;
+    private final EmpresaRepository empresaRepository;
     private final UsuarioRepository usuarioRepository;
     private final MatrizExameRepository matrizRepository;
     private final NotificacaoService notificacaoService;
@@ -54,12 +71,16 @@ public class AssinaturaService {
 
     public AssinaturaService(LaudoRepository laudoRepository,
             ExameRepository exameRepository,
+            DocumentoRepository documentoRepository,
+            EmpresaRepository empresaRepository,
             UsuarioRepository usuarioRepository,
             MatrizExameRepository matrizRepository,
             NotificacaoService notificacaoService,
             AuditoriaService auditoriaService) {
         this.laudoRepository = laudoRepository;
         this.exameRepository = exameRepository;
+        this.documentoRepository = documentoRepository;
+        this.empresaRepository = empresaRepository;
         this.usuarioRepository = usuarioRepository;
         this.matrizRepository = matrizRepository;
         this.notificacaoService = notificacaoService;
@@ -68,32 +89,117 @@ public class AssinaturaService {
 
     @Transactional(readOnly = true)
     public FilaAssinaturasResponse listarPendentes() {
-        Long empresaId = TenantContext.resolverEmpresaId(null);
+        return listarPendentes(null);
+    }
+
+    @Transactional(readOnly = true)
+    public FilaAssinaturasResponse listarPendentes(Long empresaIdParam) {
+        Long empresaId = TenantContext.resolverEmpresaIdOpcional(empresaIdParam);
         Long medicoId = TenantContext.exigirUsuario().getId();
         LocalDate hoje = LocalDate.now();
-        List<LaudoService.LaudoResponse> laudos = laudoRepository
-                .findByEmpresaIdAndStatusOrderByCriadoEmDesc(empresaId, StatusLaudo.AGUARDANDO_ASSINATURA)
-                .stream()
+        List<LaudoService.LaudoResponse> laudos = laudosPendentes(empresaId, medicoId);
+        List<ExameService.ExameResponse> exames = examesPendentes(empresaId, medicoId, hoje);
+        return new FilaAssinaturasResponse(laudos, exames);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ExameService.ExameResponse> listarExamesPendentes(Long empresaIdParam) {
+        Long empresaId = TenantContext.resolverEmpresaIdOpcional(empresaIdParam);
+        Long medicoId = TenantContext.exigirUsuario().getId();
+        return examesPendentes(empresaId, medicoId, LocalDate.now());
+    }
+
+    @Transactional(readOnly = true)
+    public FilaLaudosEDocumentosResponse listarLaudosEDocumentosPendentes(Long empresaIdParam) {
+        Long empresaId = TenantContext.resolverEmpresaIdOpcional(empresaIdParam);
+        Long medicoId = TenantContext.exigirUsuario().getId();
+        LocalDate hoje = LocalDate.now();
+        List<LaudoService.LaudoResponse> laudos = laudosPendentes(empresaId, medicoId);
+        List<Documento> todosDocs = documentoRepository.findAll();
+        Map<String, Integer> maiorVersao = DocumentoService.calcularMaiorVersaoPorEmpresaETipo(todosDocs);
+        List<DocumentoService.DocumentoResponse> documentos = todosDocs.stream()
+                .filter(d -> empresaId == null || d.getEmpresaId().equals(empresaId))
+                .filter(d -> d.getMedicoResponsavel() != null && medicoId.equals(d.getMedicoResponsavel().getId()))
+                .sorted(Comparator.comparing(Documento::getCriadoEm, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(d -> DocumentoService.paraResposta(d, hoje,
+                        d.getVersao().equals(maiorVersao.get(DocumentoService.chaveEmpresaTipo(d)))))
+                .toList();
+        return new FilaLaudosEDocumentosResponse(laudos, documentos);
+    }
+
+    @Transactional(readOnly = true)
+    public HistoricoMedicoResponse listarHistorico(Long empresaIdParam) {
+        Long empresaId = TenantContext.resolverEmpresaIdOpcional(empresaIdParam);
+        Long medicoId = TenantContext.exigirUsuario().getId();
+        LocalDate hoje = LocalDate.now();
+
+        List<LaudoService.LaudoResponse> laudos = laudoRepository.findAll().stream()
+                .filter(l -> empresaId == null || l.getEmpresaId().equals(empresaId))
+                .filter(l -> !l.isSigiloMedico()
+                        || (l.getAssinatura() != null && l.getAssinatura().getMedico() != null
+                                && medicoId.equals(l.getAssinatura().getMedico().getId())))
+                .filter(l -> l.getStatus() == StatusLaudo.HOMOLOGADO || l.getStatus() == StatusLaudo.REVISADO_PENDENTE)
+                .sorted(Comparator.comparing(Laudo::getCriadoEm, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(LaudoService::paraResposta)
+                .toList();
+
+        List<ExameService.ExameResponse> exames = exameRepository.findAll().stream()
+                .filter(e -> empresaId == null || e.getEmpresaId().equals(empresaId))
+                .filter(e -> e.getStatusFluxo() == StatusFluxoExame.HOMOLOGADO
+                        || e.getStatusFluxo() == StatusFluxoExame.REVISADO_PENDENTE)
+                .filter(e -> e.getAssinatura() == null
+                        || e.getAssinatura().getMedico() == null
+                        || medicoId.equals(e.getAssinatura().getMedico().getId()))
+                .sorted(Comparator.comparing(Exame::getCriadoEm, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(e -> ExameService.paraResposta(e, hoje))
+                .toList();
+
+        List<Documento> todosDocs = documentoRepository.findAll();
+        Map<String, Integer> maiorVersao = DocumentoService.calcularMaiorVersaoPorEmpresaETipo(todosDocs);
+        List<DocumentoService.DocumentoResponse> documentos = todosDocs.stream()
+                .filter(d -> empresaId == null || d.getEmpresaId().equals(empresaId))
+                .filter(d -> !d.isSigiloMedico()
+                        || (d.getMedicoResponsavel() != null && medicoId.equals(d.getMedicoResponsavel().getId())))
+                .sorted(Comparator.comparing(Documento::getCriadoEm, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(d -> DocumentoService.paraResposta(d, hoje,
+                        d.getVersao().equals(maiorVersao.get(DocumentoService.chaveEmpresaTipo(d)))))
+                .toList();
+
+        return new HistoricoMedicoResponse(laudos, exames, documentos);
+    }
+
+    private List<LaudoService.LaudoResponse> laudosPendentes(Long empresaId, Long medicoId) {
+        return laudoRepository.findAll().stream()
+                .filter(l -> empresaId == null || l.getEmpresaId().equals(empresaId))
+                .filter(l -> l.getStatus() == StatusLaudo.AGUARDANDO_ASSINATURA)
                 .filter(l -> l.getAssinatura() == null
                         || l.getAssinatura().getMedico() == null
                         || medicoId.equals(l.getAssinatura().getMedico().getId()))
+                .sorted(Comparator.comparing(Laudo::getCriadoEm, Comparator.nullsLast(Comparator.reverseOrder())))
                 .map(LaudoService::paraResposta)
                 .toList();
-        List<ExameService.ExameResponse> exames = exameRepository
-                .findByEmpresaIdAndStatusFluxoOrderByCriadoEmAsc(empresaId, StatusFluxoExame.AGUARDANDO_ASSINATURA)
-                .stream()
+    }
+
+    private List<ExameService.ExameResponse> examesPendentes(Long empresaId, Long medicoId, LocalDate hoje) {
+        return exameRepository.findByStatusFluxoNot(StatusFluxoExame.HOMOLOGADO).stream()
+                .filter(e -> empresaId == null || e.getEmpresaId().equals(empresaId))
+                .filter(e -> e.getStatusFluxo() == StatusFluxoExame.AGUARDANDO_ASSINATURA)
+                .filter(e -> e.getAssinatura() == null
+                        || e.getAssinatura().getMedico() == null
+                        || medicoId.equals(e.getAssinatura().getMedico().getId()))
+                .sorted(Comparator.comparing(Exame::getCriadoEm, Comparator.nullsLast(Comparator.naturalOrder())))
                 .map(e -> ExameService.paraResposta(e, hoje))
                 .toList();
-        return new FilaAssinaturasResponse(laudos, exames);
     }
 
     @Transactional
     public LaudoService.LaudoResponse assinarLaudo(Long id) {
         Usuario medico = medicoLogado();
-        Laudo laudo = laudoRepository.findByIdAndEmpresaId(id, medico.getEmpresaId())
+        Laudo laudo = laudoRepository.findById(id)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Laudo não encontrado."));
+        TenantContext.exigirMesmaEmpresa(laudo.getEmpresaId());
         exigirMedicoResponsavelSeAtribuido(laudo, medico);
-        laudo.homologar(medico);
+        laudo.homologar(medico, medico.getEmpresaId());
 
         auditoriaService.registrar("ASSINAR_LAUDO", "laudos", laudo.getId(), laudo.getEmpresaId(),
                 Map.of("crm", medico.getCrm() + "/" + medico.getCrmUf(), "titulo", laudo.getTitulo()));
@@ -110,10 +216,11 @@ public class AssinaturaService {
     @Transactional
     public LaudoService.LaudoResponse recusarLaudo(Long id, RecusaRequest req) {
         Usuario medico = medicoLogado();
-        Laudo laudo = laudoRepository.findByIdAndEmpresaId(id, medico.getEmpresaId())
+        Laudo laudo = laudoRepository.findById(id)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Laudo não encontrado."));
+        TenantContext.exigirMesmaEmpresa(laudo.getEmpresaId());
         exigirMedicoResponsavelSeAtribuido(laudo, medico);
-        laudo.recusar(medico, req.justificativa());
+        laudo.recusar(medico, medico.getEmpresaId(), req.justificativa());
 
         auditoriaService.registrar("RECUSAR_LAUDO", "laudos", laudo.getId(), laudo.getEmpresaId(),
                 Map.of("justificativa", req.justificativa().trim(), "titulo", laudo.getTitulo()));
@@ -130,9 +237,10 @@ public class AssinaturaService {
     @Transactional
     public ExameService.ExameResponse assinarExame(Long id) {
         Usuario medico = medicoLogado();
-        Exame exame = exameRepository.findByIdAndEmpresaId(id, medico.getEmpresaId())
+        Exame exame = exameRepository.findById(id)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Exame não encontrado."));
-        exame.homologar(medico);
+        TenantContext.exigirMesmaEmpresa(exame.getEmpresaId());
+        exame.homologar(medico, medico.getEmpresaId());
 
         auditoriaService.registrar("ASSINAR_EXAME", "exames", exame.getId(), exame.getEmpresaId(),
                 Map.of("crm", medico.getCrm() + "/" + medico.getCrmUf(),
@@ -146,9 +254,7 @@ public class AssinaturaService {
         String msg = "O exame " + exame.getTipoExame().getNome() + " do colaborador "
                 + exame.getColaborador().getNome() + " foi homologado pelo Dr(a). " + medico.getNome()
                 + " (CRM " + medico.getCrm() + "/" + medico.getCrmUf() + ").";
-        notificacaoService.notificarPerfisDaEmpresa(exame.getEmpresaId(),
-                Set.of(Perfil.RH_EMPRESA, Perfil.ESPECIALISTA_SST),
-                TipoNotificacao.EXAME_HOMOLOGADO, titulo, msg, exame, null, null, null);
+        notificarRhEEspecialista(exame, TipoNotificacao.EXAME_HOMOLOGADO, titulo, msg);
 
         return ExameService.paraResposta(exame, hoje);
     }
@@ -156,9 +262,10 @@ public class AssinaturaService {
     @Transactional
     public ExameService.ExameResponse recusarExame(Long id, RecusaRequest req) {
         Usuario medico = medicoLogado();
-        Exame exame = exameRepository.findByIdAndEmpresaId(id, medico.getEmpresaId())
+        Exame exame = exameRepository.findById(id)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Exame não encontrado."));
-        exame.recusar(medico, req.justificativa());
+        TenantContext.exigirMesmaEmpresa(exame.getEmpresaId());
+        exame.recusar(medico, medico.getEmpresaId(), req.justificativa());
 
         auditoriaService.registrar("RECUSAR_EXAME", "exames", exame.getId(), exame.getEmpresaId(),
                 Map.of("justificativa", req.justificativa().trim(),
@@ -168,11 +275,25 @@ public class AssinaturaService {
         String msg = "O exame " + exame.getTipoExame().getNome() + " do colaborador "
                 + exame.getColaborador().getNome() + " foi recusado pelo Dr(a). " + medico.getNome()
                 + ". Justificativa: " + req.justificativa().trim();
-        notificacaoService.notificarPerfisDaEmpresa(exame.getEmpresaId(),
-                Set.of(Perfil.RH_EMPRESA, Perfil.ESPECIALISTA_SST),
-                TipoNotificacao.EXAME_REVISADO_PENDENTE, titulo, msg, exame, null, null, null);
+        notificarRhEEspecialista(exame, TipoNotificacao.EXAME_REVISADO_PENDENTE, titulo, msg);
 
         return ExameService.paraResposta(exame, LocalDate.now());
+    }
+
+    private void notificarRhEEspecialista(Exame exame, TipoNotificacao tipo, String titulo, String msg) {
+        notificacaoService.notificarPerfisDaEmpresa(exame.getEmpresaId(),
+                Set.of(Perfil.RH_EMPRESA),
+                tipo, titulo, msg, exame, null, null, null);
+        if (exame.getEspecialistaResponsavel() != null && exame.getEspecialistaResponsavel().isAtivo()) {
+            notificacaoService.notificarUsuario(exame.getEspecialistaResponsavel(),
+                    tipo, titulo, msg, exame, null, null, null);
+        } else {
+            Long empresaSstId = empresaRepository.findEmpresaSstIdById(exame.getEmpresaId())
+                    .orElse(exame.getEmpresaId());
+            notificacaoService.notificarPerfisDaEmpresa(empresaSstId,
+                    Set.of(Perfil.ESPECIALISTA_SST),
+                    tipo, titulo, msg, exame, null, null, null);
+        }
     }
 
     private void gerarProximoCicloSeNecessario(Exame homologado, LocalDate hoje) {
@@ -201,6 +322,11 @@ public class AssinaturaService {
         proximo.setColaborador(colab);
         proximo.setTipoExame(homologado.getTipoExame());
         proximo.setMatrizExame(regraAtual);
+        Usuario resp = homologado.getEspecialistaResponsavel();
+        if (resp == null && regraAtual != null) {
+            resp = regraAtual.getConfiguradoPor();
+        }
+        proximo.setEspecialistaResponsavel(resp);
         proximo.setPeriodicidadeMeses(periodicidade);
         proximo.setDataVencimento(proximoVencimento);
         proximo.setStatusValidade(ValidadeCalculator.classificar(proximoVencimento, hoje));

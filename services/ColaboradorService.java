@@ -10,6 +10,7 @@ import java.util.stream.Collectors;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,12 +29,14 @@ import br.com.saluris.exception.ConflitoException;
 import br.com.saluris.exception.RecursoNaoEncontradoException;
 import br.com.saluris.exception.RegraNegocioException;
 import br.com.saluris.repository.ColaboradorRepository;
+import br.com.saluris.repository.EmpresaRepository;
 import br.com.saluris.repository.ExameRepository;
 import br.com.saluris.repository.FuncaoRepository;
 import br.com.saluris.repository.MatrizExameRepository;
 import br.com.saluris.repository.SetorRepository;
 import br.com.saluris.repository.UnidadeRepository;
 import br.com.saluris.repository.UsuarioRepository;
+import br.com.saluris.security.UsuarioPrincipal;
 import br.com.saluris.shared.dto.PageResponse;
 import br.com.saluris.shared.util.ValidadeCalculator;
 import br.com.saluris.shared.validation.Cpf;
@@ -105,6 +108,7 @@ public class ColaboradorService {
     }
 
     private final ColaboradorRepository colaboradorRepository;
+    private final EmpresaRepository empresaRepository;
     private final UnidadeRepository unidadeRepository;
     private final FuncaoRepository funcaoRepository;
     private final SetorRepository setorRepository;
@@ -116,6 +120,7 @@ public class ColaboradorService {
     private final AuditoriaService auditoriaService;
 
     public ColaboradorService(ColaboradorRepository colaboradorRepository,
+            EmpresaRepository empresaRepository,
             UnidadeRepository unidadeRepository,
             FuncaoRepository funcaoRepository,
             SetorRepository setorRepository,
@@ -126,6 +131,7 @@ public class ColaboradorService {
             NotificacaoService notificacaoService,
             AuditoriaService auditoriaService) {
         this.colaboradorRepository = colaboradorRepository;
+        this.empresaRepository = empresaRepository;
         this.unidadeRepository = unidadeRepository;
         this.funcaoRepository = funcaoRepository;
         this.setorRepository = setorRepository;
@@ -140,8 +146,15 @@ public class ColaboradorService {
     @Transactional(readOnly = true)
     public PageResponse<ColaboradorResponse> listar(Long empresaIdParam, String busca, Pageable pageable) {
         Long empresaId = TenantContext.resolverEmpresaIdOpcional(empresaIdParam);
+        UsuarioPrincipal atual = TenantContext.exigirUsuario();
         Page<Colaborador> page;
-        if (busca != null && !busca.isBlank()) {
+        if (atual.isUsuarioSst()) {
+            Long especialistaId = atual.getPerfil() == Perfil.ESPECIALISTA_SST ? atual.getId() : null;
+            String texto = busca != null && !busca.isBlank() ? busca.trim() : "";
+            String digitos = texto.isEmpty() ? "" : DocumentosBr.somenteDigitos(texto);
+            page = colaboradorRepository.buscarParaSst(
+                    empresaId, texto, digitos.isEmpty() ? "__SEM_CPF__" : digitos, especialistaId, pageable);
+        } else if (busca != null && !busca.isBlank()) {
             String digitos = DocumentosBr.somenteDigitos(busca);
             page = colaboradorRepository.buscarPorEmpresa(
                     empresaId, busca.trim(), digitos.isEmpty() ? "__SEM_CPF__" : digitos, pageable);
@@ -159,8 +172,21 @@ public class ColaboradorService {
     @Transactional(readOnly = true)
     public ColaboradorDetalheResponse detalhar(Long id) {
         Colaborador c = buscarDoTenant(id);
+        UsuarioPrincipal atual = TenantContext.exigirUsuario();
+        if (atual.isUsuarioSst()) {
+            Long especialistaId = atual.getPerfil() == Perfil.ESPECIALISTA_SST ? atual.getId() : null;
+            if (!colaboradorRepository.colaboradorAcessivelParaSst(c.getId(), especialistaId)) {
+                throw new AccessDeniedException(
+                        "Acesso negado: a empresa de SST só pode acessar colaboradores vinculados a agendamentos ou atendimentos sob sua responsabilidade.");
+            }
+        }
         LocalDate hoje = LocalDate.now();
         List<Exame> exames = exameRepository.findByColaboradorIdOrderByDataVencimentoAsc(c.getId());
+        if (atual.getPerfil() == Perfil.ESPECIALISTA_SST) {
+            exames = exames.stream()
+                    .filter(e -> ExameService.estaVinculadoAoEspecialista(e, atual.getId()))
+                    .toList();
+        }
         StatusValidade pior = calcularPiorStatus(exames);
         List<ExameService.ExameResponse> examesResp = exames.stream()
                 .map(e -> ExameService.paraResposta(e, hoje))
@@ -281,7 +307,7 @@ public class ColaboradorService {
             String msg = "O colaborador " + c.getNome() + " foi vinculado à função '" + c.getFuncao().getNome()
                     + "' e setor '" + c.getSetor().getNome()
                     + "', que ainda não possuem periodicidade de exames configurada na matriz.";
-            notificacaoService.notificarPerfisDaEmpresa(c.getEmpresaId(),
+            notificacaoService.notificarPerfisDaEmpresa(resolverEmpresaSstOuPropria(c.getEmpresaId()),
                     Set.of(Perfil.ESPECIALISTA_SST),
                     TipoNotificacao.PERIODICIDADE_NAO_CONFIGURADA, titulo, msg, null, null, null, c);
             return new ResultadoColaboradorResponse(paraResposta(c, null), List.of(), false);
@@ -350,7 +376,7 @@ public class ColaboradorService {
             String titulo = "Periodicidade não configurada: " + c.getFuncao().getNome() + " / " + c.getSetor().getNome();
             String msg = "O colaborador " + c.getNome() + " foi transferido para a função '" + c.getFuncao().getNome()
                     + "' e setor '" + c.getSetor().getNome() + "', sem periodicidade configurada na matriz.";
-            notificacaoService.notificarPerfisDaEmpresa(c.getEmpresaId(),
+            notificacaoService.notificarPerfisDaEmpresa(resolverEmpresaSstOuPropria(c.getEmpresaId()),
                     Set.of(Perfil.ESPECIALISTA_SST),
                     TipoNotificacao.PERIODICIDADE_NAO_CONFIGURADA, titulo, msg, null, null, null, c);
         }
@@ -409,10 +435,21 @@ public class ColaboradorService {
         }
     }
 
+    private Long resolverEmpresaSstOuPropria(Long empresaClienteId) {
+        Long sstId = empresaRepository.findEmpresaSstIdById(empresaClienteId);
+        return sstId != null ? sstId : empresaClienteId;
+    }
+
     public Colaborador buscarDoTenant(Long id) {
         if (TenantContext.isAdministrador()) {
             return colaboradorRepository.findById(id)
                     .orElseThrow(() -> new RecursoNaoEncontradoException("Colaborador não encontrado."));
+        }
+        if (TenantContext.isUsuarioSst()) {
+            Colaborador c = colaboradorRepository.findById(id)
+                    .orElseThrow(() -> new RecursoNaoEncontradoException("Colaborador não encontrado."));
+            TenantContext.exigirMesmaEmpresa(c.getEmpresaId());
+            return c;
         }
         Long empresaId = TenantContext.resolverEmpresaId(null);
         return colaboradorRepository.findByIdAndEmpresaId(id, empresaId)

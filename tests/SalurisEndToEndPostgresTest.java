@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.charset.StandardCharsets;
@@ -218,6 +219,16 @@ class SalurisEndToEndPostgresTest {
         mockMvc.perform(get("/api/documentos/" + docSigId + "/arquivo")
                         .header("Authorization", "Bearer " + tokenEsp))
                 .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/documentos/" + docSigId + "/arquivo")
+                        .header("Authorization", "Bearer " + tokenEmpAdmin))
+                .andExpect(status().isForbidden());
+
+        // ADMIN_EMPRESA não vê documento sigiloso em filas-atendimento
+        String filasAdminDuranteSigilo = mockMvc.perform(get("/api/sst/filas-atendimento")
+                        .header("Authorization", "Bearer " + tokenEmpAdmin))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(filasAdminDuranteSigilo).doesNotContain("Prontuário Médico Confidencial");
 
         // RNF15 / RNF18: Médico responsável lista, baixa e exclui documento sigiloso
         String docsMed = mockMvc.perform(get("/api/documentos")
@@ -235,6 +246,167 @@ class SalurisEndToEndPostgresTest {
         mockMvc.perform(delete("/api/documentos/" + docSigId)
                         .header("Authorization", "Bearer " + tokenMed))
                 .andExpect(status().isNoContent());
+
+        // 7. Arquitetura 2 empresas (SST <-> Empresa Cliente), escopo de colaboradores, isolamento por especialista e filas médicas
+        String meAdminEmp = mockMvc.perform(get("/api/auth/me")
+                        .header("Authorization", "Bearer " + tokenEmpAdmin))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode jsonMeAdminEmp = objectMapper.readTree(meAdminEmp);
+        long adminEmpId = jsonMeAdminEmp.path("id").asLong();
+        assertThat(jsonMeAdminEmp.path("tipoEmpresa").asText()).isEqualTo("SST");
+
+        String meRh = mockMvc.perform(get("/api/auth/me")
+                        .header("Authorization", "Bearer " + tokenRh))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode jsonMeRh = objectMapper.readTree(meRh);
+        assertThat(jsonMeRh.path("tipoEmpresa").asText()).isEqualTo("CLIENTE");
+        assertThat(jsonMeRh.path("empresaSstId").asLong()).isPositive();
+
+        // Colaborador sem agendamento/atendimento (Rafael Pereira Souza) visível apenas para RH, oculto para SST
+        assertThat(resColabs).contains("Rafael Pereira Souza");
+        String colabsEsp = mockMvc.perform(get("/api/colaboradores")
+                        .header("Authorization", "Bearer " + tokenEsp))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(colabsEsp).contains("João Marcos da Silva").doesNotContain("Rafael Pereira Souza");
+
+        String colabsEmpAdmin = mockMvc.perform(get("/api/colaboradores")
+                        .header("Authorization", "Bearer " + tokenEmpAdmin))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(colabsEmpAdmin).contains("João Marcos da Silva").doesNotContain("Rafael Pereira Souza");
+
+        // ADMIN_EMPRESA: lista empresas clientes, cria nova empresa cliente + RH, consulta volumetria, bloqueia mudança de nome/e-mail próprio e não acessa IA
+        String resEmpresas = mockMvc.perform(get("/api/empresas")
+                        .header("Authorization", "Bearer " + tokenEmpAdmin))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(resEmpresas).contains("PortoLog Santos");
+
+        String resNovaCliente = mockMvc.perform(post("/api/empresas")
+                        .header("Authorization", "Bearer " + tokenEmpAdmin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "cnpj": "45997418000153",
+                                  "razaoSocial": "Metalúrgica Atlântico Ltda.",
+                                  "nomeFantasia": "Atlântico Industrial",
+                                  "setorAtuacao": "Metalurgia",
+                                  "porte": "MEDIO",
+                                  "contatoNome": "Lucas Gestor RH",
+                                  "emailContato": "contato@atlantico.com.br",
+                                  "adminNome": "Lucas Gestor RH",
+                                  "adminEmail": "rh.atlantico@saluris.com.br"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode jsonNovaCliente = objectMapper.readTree(resNovaCliente);
+        assertThat(jsonNovaCliente.path("tipo").asText()).isEqualTo("CLIENTE");
+        assertThat(jsonNovaCliente.path("adminSenhaTemporaria").asText()).isNotBlank();
+
+        String resVolumetria = mockMvc.perform(get("/api/dashboard/volumetria")
+                        .header("Authorization", "Bearer " + tokenEmpAdmin))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode jsonVolumetria = objectMapper.readTree(resVolumetria);
+        assertThat(jsonVolumetria.path("especialistas").isArray()).isTrue();
+        assertThat(jsonVolumetria.path("medicos").isArray()).isTrue();
+
+        // Gestão da própria conta sem poder alterar nome nem e-mail
+        mockMvc.perform(put("/api/usuarios/" + adminEmpId)
+                        .header("Authorization", "Bearer " + tokenEmpAdmin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nome\":\"Outro Nome\",\"email\":\"empresa@saluris.com.br\",\"perfil\":\"ADMIN_EMPRESA\"}"))
+                .andExpect(status().isUnprocessableEntity());
+        mockMvc.perform(put("/api/usuarios/" + adminEmpId)
+                        .header("Authorization", "Bearer " + tokenEmpAdmin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nome\":\"" + jsonMeAdminEmp.path("nome").asText()
+                                + "\",\"email\":\"outro@saluris.com.br\",\"perfil\":\"ADMIN_EMPRESA\"}"))
+                .andExpect(status().isUnprocessableEntity());
+
+        mockMvc.perform(post("/api/ia/perguntar")
+                        .header("Authorization", "Bearer " + tokenEmpAdmin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pergunta\":\"O que exige a NR-07?\"}"))
+                .andExpect(status().isForbidden());
+
+        // Especialista SST: fila própria e isolamento entre especialistas
+        String resFilaEsp = mockMvc.perform(get("/api/sst/fila-especialista")
+                        .header("Authorization", "Bearer " + tokenEsp))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(objectMapper.readTree(resFilaEsp).path("exames").size()).isGreaterThan(0);
+
+        String resEsp2Criado = mockMvc.perform(post("/api/usuarios")
+                        .header("Authorization", "Bearer " + tokenEmpAdmin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nome\":\"Especialista Dois\",\"email\":\"especialista2@saluris.com.br\",\"perfil\":\"ESPECIALISTA_SST\"}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String senhaTempEsp2 = objectMapper.readTree(resEsp2Criado).path("senhaTemporaria").asText();
+        String tokenEsp2Temp = login("especialista2@saluris.com.br", senhaTempEsp2);
+        mockMvc.perform(post("/api/auth/trocar-senha")
+                        .header("Authorization", "Bearer " + tokenEsp2Temp)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"senhaAtual\":\"" + senhaTempEsp2 + "\",\"novaSenha\":\"SalurisNova2026!\"}"))
+                .andExpect(status().isNoContent());
+        String tokenEsp2 = login("especialista2@saluris.com.br", "SalurisNova2026!");
+
+        String matrizEsp2 = mockMvc.perform(get("/api/matriz-exames")
+                        .header("Authorization", "Bearer " + tokenEsp2))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(objectMapper.readTree(matrizEsp2)).isEmpty();
+
+        String filaEsp2 = mockMvc.perform(get("/api/sst/fila-especialista")
+                        .header("Authorization", "Bearer " + tokenEsp2))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode jsonFilaEsp2 = objectMapper.readTree(filaEsp2);
+        assertThat(jsonFilaEsp2.path("exames")).isEmpty();
+        assertThat(jsonFilaEsp2.path("laudos")).isEmpty();
+
+        String laudosEsp2 = mockMvc.perform(get("/api/laudos")
+                        .header("Authorization", "Bearer " + tokenEsp2))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(objectMapper.readTree(laudosEsp2)).isEmpty();
+
+        // Médico do Trabalho: filas separadas e histórico + bloqueio de IA e volumetria
+        mockMvc.perform(get("/api/assinaturas/exames/pendentes")
+                        .header("Authorization", "Bearer " + tokenMed))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/assinaturas/laudos/pendentes")
+                        .header("Authorization", "Bearer " + tokenMed))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/assinaturas/historico")
+                        .header("Authorization", "Bearer " + tokenMed))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/ia/perguntar")
+                        .header("Authorization", "Bearer " + tokenMed)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pergunta\":\"O que exige a NR-07?\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/dashboard/volumetria")
+                        .header("Authorization", "Bearer " + tokenMed))
+                .andExpect(status().isForbidden());
+
+        // RH Empresa Cliente: acesso ao Assistente de IA e bloqueio de cadastro de empresas
+        mockMvc.perform(post("/api/ia/perguntar")
+                        .header("Authorization", "Bearer " + tokenRh)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pergunta\":\"Qual a relação entre PGR na NR-01 e PCMSO na NR-07?\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/empresas")
+                        .header("Authorization", "Bearer " + tokenRh)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cnpj\":\"27865757000102\",\"razaoSocial\":\"Teste\",\"setorAtuacao\":\"Geral\",\"porte\":\"PEQUENO\",\"emailContato\":\"x@x.com\"}"))
+                .andExpect(status().isForbidden());
     }
 
     private String login(String email, String senha) throws Exception {

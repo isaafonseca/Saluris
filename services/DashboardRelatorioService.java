@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.lowagie.text.Document;
 import com.lowagie.text.Element;
@@ -25,6 +26,8 @@ import br.com.saluris.domain.entity.Documento;
 import br.com.saluris.domain.entity.Empresa;
 import br.com.saluris.domain.entity.Exame;
 import br.com.saluris.domain.entity.Laudo;
+import br.com.saluris.domain.entity.Usuario;
+import br.com.saluris.domain.enums.Perfil;
 import br.com.saluris.domain.enums.StatusFluxoExame;
 import br.com.saluris.domain.enums.StatusLaudo;
 import br.com.saluris.domain.enums.StatusValidade;
@@ -34,6 +37,8 @@ import br.com.saluris.repository.DocumentoRepository;
 import br.com.saluris.repository.EmpresaRepository;
 import br.com.saluris.repository.ExameRepository;
 import br.com.saluris.repository.LaudoRepository;
+import br.com.saluris.repository.UsuarioRepository;
+import br.com.saluris.security.UsuarioPrincipal;
 import br.com.saluris.shared.util.ValidadeCalculator;
 import br.com.saluris.tenant.TenantContext;
 
@@ -51,12 +56,53 @@ public class DashboardRelatorioService {
             LocalDate dataFim,
             Long tipoExameId,
             Long colaboradorId,
-            StatusValidade statusValidade) {
+            StatusValidade statusValidade,
+            Long tipoDocumentoId,
+            StatusFluxoExame statusFluxo,
+            StatusLaudo statusLaudo) {
+
+        public FiltroDashboardRelatorio(
+                Long empresaId,
+                LocalDate dataInicio,
+                LocalDate dataFim,
+                Long tipoExameId,
+                Long colaboradorId,
+                StatusValidade statusValidade) {
+            this(empresaId, dataInicio, dataFim, tipoExameId, colaboradorId, statusValidade, null, null, null);
+        }
 
         public boolean temFiltroAtivo() {
             return dataInicio != null || dataFim != null || tipoExameId != null
-                    || colaboradorId != null || statusValidade != null;
+                    || colaboradorId != null || statusValidade != null
+                    || tipoDocumentoId != null || statusFluxo != null || statusLaudo != null;
         }
+    }
+
+    public record VolumetriaProfissional(
+            Long usuarioId,
+            String nome,
+            Perfil perfil,
+            long examesGerenciados,
+            long examesHomologados,
+            long examesRecusados,
+            long laudosEmitidosOuAssinados,
+            long laudosHomologados,
+            long laudosRecusados,
+            long documentosValidados,
+            double taxaAprovacaoPercentual) {
+    }
+
+    public record VolumetriaResponse(
+            long totalExamesPeriodo,
+            long examesHomologados,
+            long examesPendentesAssinatura,
+            long examesRecusados,
+            long totalLaudosPeriodo,
+            long laudosHomologados,
+            long laudosRecusados,
+            double taxaRecusaGeralPercentual,
+            List<VolumetriaProfissional> especialistas,
+            List<VolumetriaProfissional> medicos) {
     }
 
     public record ResumoExames(long total, long emDia, long proximoVencimento, long vencido, double percentualConformidade) {
@@ -83,17 +129,20 @@ public class DashboardRelatorioService {
     private final DocumentoRepository documentoRepository;
     private final LaudoRepository laudoRepository;
     private final EmpresaRepository empresaRepository;
+    private final UsuarioRepository usuarioRepository;
     private final AuditoriaService auditoriaService;
 
     public DashboardRelatorioService(ExameRepository exameRepository,
             DocumentoRepository documentoRepository,
             LaudoRepository laudoRepository,
             EmpresaRepository empresaRepository,
+            UsuarioRepository usuarioRepository,
             AuditoriaService auditoriaService) {
         this.exameRepository = exameRepository;
         this.documentoRepository = documentoRepository;
         this.laudoRepository = laudoRepository;
         this.empresaRepository = empresaRepository;
+        this.usuarioRepository = usuarioRepository;
         this.auditoriaService = auditoriaService;
     }
 
@@ -108,6 +157,7 @@ public class DashboardRelatorioService {
     public DashboardResponse consultarDashboard(FiltroDashboardRelatorio filtro) {
         Long empresaId = TenantContext.resolverEmpresaIdOpcional(filtro.empresaId());
         LocalDate hoje = LocalDate.now();
+        UsuarioPrincipal atual = TenantContext.usuarioAtual().orElse(null);
 
         List<Exame> examesFiltrados = filtrarExames(
                 empresaId,
@@ -116,6 +166,8 @@ public class DashboardRelatorioService {
                 filtro.tipoExameId(),
                 filtro.colaboradorId(),
                 filtro.statusValidade(),
+                filtro.statusFluxo(),
+                atual,
                 hoje);
         long exTotal = examesFiltrados.size();
         long exEmDia = examesFiltrados.stream()
@@ -135,14 +187,16 @@ public class DashboardRelatorioService {
                 .toList();
 
         List<DocumentoService.DocumentoResponse> docsVigentes = listarDocumentosVigentes(
-                empresaId, filtro.dataInicio(), filtro.dataFim(), filtro.statusValidade(), hoje);
+                empresaId, filtro.dataInicio(), filtro.dataFim(), filtro.tipoDocumentoId(),
+                filtro.statusValidade(), atual, hoje);
         long docTotal = docsVigentes.size();
         long docEmDia = docsVigentes.stream().filter(d -> d.statusValidade() == StatusValidade.EM_DIA).count();
         long docProximo = docsVigentes.stream().filter(d -> d.statusValidade() == StatusValidade.PROXIMO_VENCIMENTO).count();
         long docVencido = docsVigentes.stream().filter(d -> d.statusValidade() == StatusValidade.VENCIDO).count();
 
         List<Laudo> laudosEmpresa = filtrarLaudos(
-                empresaId, filtro.dataInicio(), filtro.dataFim(), filtro.tipoExameId(), filtro.colaboradorId());
+                empresaId, filtro.dataInicio(), filtro.dataFim(), filtro.tipoExameId(),
+                filtro.colaboradorId(), filtro.statusLaudo(), atual);
         long lAguardando = laudosEmpresa.stream().filter(l -> l.getStatus() == StatusLaudo.AGUARDANDO_ASSINATURA).count();
         long lHomologados = laudosEmpresa.stream().filter(l -> l.getStatus() == StatusLaudo.HOMOLOGADO).count();
         long lRevisado = laudosEmpresa.stream().filter(l -> l.getStatus() == StatusLaudo.REVISADO_PENDENTE).count();
@@ -155,6 +209,71 @@ public class DashboardRelatorioService {
                 criticos);
     }
 
+    @Transactional(readOnly = true)
+    public VolumetriaResponse consultarVolumetria(Long empresaIdParam, LocalDate dataInicio, LocalDate dataFim) {
+        Long empresaClienteId = TenantContext.resolverEmpresaIdOpcional(empresaIdParam);
+        Long empresaSstId = TenantContext.exigirEmpresaPropriaId();
+        LocalDate inicio = dataInicio;
+        LocalDate fim = dataFim;
+        if (inicio != null && fim != null && inicio.isAfter(fim)) {
+            LocalDate tmp = inicio;
+            inicio = fim;
+            fim = tmp;
+        }
+        final LocalDate fInicio = inicio;
+        final LocalDate fFim = fim;
+
+        List<Exame> exames = exameRepository.findAll().stream()
+                .filter(e -> empresaClienteId == null || e.getEmpresaId().equals(empresaClienteId))
+                .filter(e -> dentroDoPeriodo(
+                        e.getDataRealizacao() != null ? e.getDataRealizacao()
+                                : (e.getDataAgendada() != null ? e.getDataAgendada() : e.getDataVencimento()),
+                        fInicio, fFim))
+                .toList();
+
+        List<Laudo> laudos = laudoRepository.findAll().stream()
+                .filter(l -> empresaClienteId == null || l.getEmpresaId().equals(empresaClienteId))
+                .filter(l -> dentroDoPeriodo(l.getDataEmissao(), fInicio, fFim))
+                .toList();
+
+        List<Documento> docs = documentoRepository.findAll().stream()
+                .filter(d -> empresaClienteId == null || d.getEmpresaId().equals(empresaClienteId))
+                .filter(d -> dentroDoPeriodo(d.getDataEmissao(), fInicio, fFim))
+                .toList();
+
+        long totalEx = exames.size();
+        long exHom = exames.stream().filter(e -> e.getStatusFluxo() == StatusFluxoExame.HOMOLOGADO).count();
+        long exPendAss = exames.stream().filter(e -> e.getStatusFluxo() == StatusFluxoExame.AGUARDANDO_ASSINATURA).count();
+        long exRec = exames.stream().filter(e -> e.getStatusFluxo() == StatusFluxoExame.REVISADO_PENDENTE).count();
+
+        long totalLau = laudos.size();
+        long lauHom = laudos.stream().filter(l -> l.getStatus() == StatusLaudo.HOMOLOGADO).count();
+        long lauRec = laudos.stream().filter(l -> l.getStatus() == StatusLaudo.REVISADO_PENDENTE).count();
+
+        long totalDecididos = exHom + exRec + lauHom + lauRec;
+        double taxaRecusaGeral = totalDecididos == 0
+                ? 0.0
+                : Math.round(((double) (exRec + lauRec) / totalDecididos) * 1000.0) / 10.0;
+
+        List<Usuario> equipeSst = usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
+                empresaSstId, Set.of(Perfil.ESPECIALISTA_SST, Perfil.MEDICO_TRABALHO));
+
+        List<VolumetriaProfissional> especialistas = equipeSst.stream()
+                .filter(u -> u.getPerfil() == Perfil.ESPECIALISTA_SST)
+                .map(u -> calcularVolumetriaEspecialista(u, exames, laudos, docs))
+                .toList();
+
+        List<VolumetriaProfissional> medicos = equipeSst.stream()
+                .filter(u -> u.getPerfil() == Perfil.MEDICO_TRABALHO)
+                .map(u -> calcularVolumetriaMedico(u, exames, laudos))
+                .toList();
+
+        return new VolumetriaResponse(
+                totalEx, exHom, exPendAss, exRec,
+                totalLau, lauHom, lauRec,
+                taxaRecusaGeral, especialistas, medicos);
+    }
+
     @Transactional
     public RelatorioGerado gerarRelatorio(String formato, String tipo, Long empresaIdParam,
             LocalDate dataInicio, LocalDate dataFim) {
@@ -165,6 +284,7 @@ public class DashboardRelatorioService {
     @Transactional
     public RelatorioGerado gerarRelatorio(String formato, String tipo, FiltroDashboardRelatorio filtro) {
         Long empresaId = TenantContext.resolverEmpresaIdOpcional(filtro.empresaId());
+        UsuarioPrincipal atual = TenantContext.usuarioAtual().orElse(null);
         String fmt = formato == null ? "PDF" : formato.trim().toUpperCase();
         String tp = tipo == null ? "AMBOS" : tipo.trim().toUpperCase();
         if (!fmt.equals("PDF") && !fmt.equals("CSV")) {
@@ -183,6 +303,8 @@ public class DashboardRelatorioService {
                         filtro.tipoExameId(),
                         filtro.colaboradorId(),
                         filtro.statusValidade(),
+                        filtro.statusFluxo(),
+                        atual,
                         hoje)
                 : List.of();
         List<DocumentoService.DocumentoResponse> docs = (tp.equals("DOCUMENTOS") || tp.equals("AMBOS"))
@@ -190,7 +312,9 @@ public class DashboardRelatorioService {
                         empresaId,
                         filtro.dataInicio(),
                         filtro.dataFim(),
+                        filtro.tipoDocumentoId(),
                         filtro.statusValidade(),
+                        atual,
                         hoje)
                 : List.of();
 
@@ -223,13 +347,24 @@ public class DashboardRelatorioService {
     }
 
     private List<Exame> filtrarExames(Long empresaId, LocalDate dataInicio, LocalDate dataFim,
-            Long tipoExameId, Long colaboradorId, StatusValidade statusValidade, LocalDate hoje) {
-        List<Exame> base = empresaId != null
-                ? exameRepository.findByEmpresaIdAndStatusFluxoNotOrderByDataVencimentoAsc(
-                        empresaId, StatusFluxoExame.HOMOLOGADO)
-                : exameRepository.findByStatusFluxoNot(StatusFluxoExame.HOMOLOGADO);
+            Long tipoExameId, Long colaboradorId, StatusValidade statusValidade,
+            StatusFluxoExame statusFluxo, UsuarioPrincipal atual, LocalDate hoje) {
+        List<Exame> base;
+        if (statusFluxo != null) {
+            base = exameRepository.findAll().stream()
+                    .filter(e -> empresaId == null || e.getEmpresaId().equals(empresaId))
+                    .filter(e -> e.getStatusFluxo() == statusFluxo)
+                    .toList();
+        } else {
+            base = empresaId != null
+                    ? exameRepository.findByEmpresaIdAndStatusFluxoNotOrderByDataVencimentoAsc(
+                            empresaId, StatusFluxoExame.HOMOLOGADO)
+                    : exameRepository.findByStatusFluxoNot(StatusFluxoExame.HOMOLOGADO);
+        }
         return base.stream()
                 .filter(e -> e.getColaborador().isAtivo())
+                .filter(e -> atual == null || atual.getPerfil() != Perfil.ESPECIALISTA_SST
+                        || ExameService.estaVinculadoAoEspecialista(e, atual.getId()))
                 .filter(e -> tipoExameId == null || e.getTipoExame().getId().equals(tipoExameId))
                 .filter(e -> colaboradorId == null || e.getColaborador().getId().equals(colaboradorId))
                 .filter(e -> dataInicio == null || !e.getDataVencimento().isBefore(dataInicio))
@@ -240,12 +375,15 @@ public class DashboardRelatorioService {
     }
 
     private List<Laudo> filtrarLaudos(Long empresaId, LocalDate dataInicio, LocalDate dataFim,
-            Long tipoExameId, Long colaboradorId) {
+            Long tipoExameId, Long colaboradorId, StatusLaudo statusLaudo, UsuarioPrincipal atual) {
         List<Laudo> base = empresaId != null
                 ? laudoRepository.findByEmpresaIdOrderByCriadoEmDesc(empresaId)
                 : laudoRepository.findAll();
         return base.stream()
                 .filter(l -> !l.isSigiloMedico())
+                .filter(l -> atual == null || atual.getPerfil() != Perfil.ESPECIALISTA_SST
+                        || LaudoService.podeAcessarLaudo(l, atual))
+                .filter(l -> statusLaudo == null || l.getStatus() == statusLaudo)
                 .filter(l -> colaboradorId == null
                         || (l.getColaborador() != null && l.getColaborador().getId().equals(colaboradorId)))
                 .filter(l -> tipoExameId == null
@@ -268,13 +406,18 @@ public class DashboardRelatorioService {
     }
 
     private List<DocumentoService.DocumentoResponse> listarDocumentosVigentes(Long empresaId,
-            LocalDate dataInicio, LocalDate dataFim, StatusValidade statusValidade, LocalDate hoje) {
+            LocalDate dataInicio, LocalDate dataFim, Long tipoDocumentoId, StatusValidade statusValidade,
+            UsuarioPrincipal atual, LocalDate hoje) {
         List<Documento> todos = empresaId != null
                 ? documentoRepository.findByEmpresaIdOrderByDataValidadeAsc(empresaId)
                 : documentoRepository.findAll();
         Map<String, Integer> maiorVersao = DocumentoService.calcularMaiorVersaoPorEmpresaETipo(todos);
         return todos.stream()
                 .filter(d -> !d.isSigiloMedico())
+                .filter(d -> atual == null || atual.getPerfil() != Perfil.ESPECIALISTA_SST
+                        || DocumentoService.podeAcessarDocumento(d, atual))
+                .filter(d -> tipoDocumentoId == null
+                        || (d.getTipoDocumento() != null && d.getTipoDocumento().getId().equals(tipoDocumentoId)))
                 .filter(d -> d.getVersao().equals(maiorVersao.get(DocumentoService.chaveEmpresaTipo(d))))
                 .filter(d -> dataInicio == null || !d.getDataValidade().isBefore(dataInicio))
                 .filter(d -> dataFim == null || !d.getDataValidade().isAfter(dataFim))
@@ -282,6 +425,80 @@ public class DashboardRelatorioService {
                         || ValidadeCalculator.classificar(d.getDataValidade(), hoje) == statusValidade)
                 .map(d -> DocumentoService.paraResposta(d, hoje, true))
                 .toList();
+    }
+
+    private static boolean dentroDoPeriodo(LocalDate data, LocalDate inicio, LocalDate fim) {
+        if (inicio == null && fim == null) {
+            return true;
+        }
+        if (data == null) {
+            return false;
+        }
+        if (inicio != null && data.isBefore(inicio)) {
+            return false;
+        }
+        return fim == null || !data.isAfter(fim);
+    }
+
+    private static VolumetriaProfissional calcularVolumetriaEspecialista(Usuario especialista,
+            List<Exame> exames, List<Laudo> laudos, List<Documento> docs) {
+        Long id = especialista.getId();
+        List<Exame> exEsp = exames.stream()
+                .filter(e -> ExameService.estaVinculadoAoEspecialista(e, id))
+                .toList();
+        long exGer = exEsp.size();
+        long exHom = exEsp.stream().filter(e -> e.getStatusFluxo() == StatusFluxoExame.HOMOLOGADO).count();
+        long exRec = exEsp.stream().filter(e -> e.getStatusFluxo() == StatusFluxoExame.REVISADO_PENDENTE).count();
+
+        List<Laudo> lauEsp = laudos.stream()
+                .filter(l -> l.getCriadoPor() != null && id.equals(l.getCriadoPor().getId()))
+                .toList();
+        long lauEm = lauEsp.size();
+        long lauHom = lauEsp.stream().filter(l -> l.getStatus() == StatusLaudo.HOMOLOGADO).count();
+        long lauRec = lauEsp.stream().filter(l -> l.getStatus() == StatusLaudo.REVISADO_PENDENTE).count();
+
+        long docVal = docs.stream()
+                .filter(d -> (d.getValidadoPor() != null && id.equals(d.getValidadoPor().getId()))
+                        || (d.getEspecialistaResponsavel() != null && id.equals(d.getEspecialistaResponsavel().getId())))
+                .count();
+
+        long decididos = exHom + exRec + lauHom + lauRec;
+        double taxaAprov = decididos == 0
+                ? 100.0
+                : Math.round(((double) (exHom + lauHom) / decididos) * 1000.0) / 10.0;
+
+        return new VolumetriaProfissional(
+                id, especialista.getNome(), especialista.getPerfil(),
+                exGer, exHom, exRec, lauEm, lauHom, lauRec, docVal, taxaAprov);
+    }
+
+    private static VolumetriaProfissional calcularVolumetriaMedico(Usuario medico,
+            List<Exame> exames, List<Laudo> laudos) {
+        Long id = medico.getId();
+        List<Exame> exMed = exames.stream()
+                .filter(e -> e.getAssinatura() != null && e.getAssinatura().getMedico() != null
+                        && id.equals(e.getAssinatura().getMedico().getId()))
+                .toList();
+        long exGer = exMed.size();
+        long exHom = exMed.stream().filter(e -> e.getStatusFluxo() == StatusFluxoExame.HOMOLOGADO).count();
+        long exRec = exMed.stream().filter(e -> e.getStatusFluxo() == StatusFluxoExame.REVISADO_PENDENTE).count();
+
+        List<Laudo> lauMed = laudos.stream()
+                .filter(l -> l.getAssinatura() != null && l.getAssinatura().getMedico() != null
+                        && id.equals(l.getAssinatura().getMedico().getId()))
+                .toList();
+        long lauAss = lauMed.size();
+        long lauHom = lauMed.stream().filter(l -> l.getStatus() == StatusLaudo.HOMOLOGADO).count();
+        long lauRec = lauMed.stream().filter(l -> l.getStatus() == StatusLaudo.REVISADO_PENDENTE).count();
+
+        long decididos = exHom + exRec + lauHom + lauRec;
+        double taxaAprov = decididos == 0
+                ? 100.0
+                : Math.round(((double) (exHom + lauHom) / decididos) * 1000.0) / 10.0;
+
+        return new VolumetriaProfissional(
+                id, medico.getNome(), medico.getPerfil(),
+                exGer, exHom, exRec, lauAss, lauHom, lauRec, 0L, taxaAprov);
     }
 
     private static byte[] gerarCsv(Empresa empresa, List<Exame> exames,

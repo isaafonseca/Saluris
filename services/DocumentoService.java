@@ -2,6 +2,7 @@ package br.com.saluris.service;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +26,7 @@ import br.com.saluris.exception.RecursoNaoEncontradoException;
 import br.com.saluris.exception.RegraNegocioException;
 import br.com.saluris.repository.ColaboradorRepository;
 import br.com.saluris.repository.DocumentoRepository;
+import br.com.saluris.repository.EmpresaRepository;
 import br.com.saluris.repository.TipoDocumentoRepository;
 import br.com.saluris.repository.UsuarioRepository;
 import br.com.saluris.security.UsuarioPrincipal;
@@ -75,6 +77,7 @@ public class DocumentoService {
     private final DocumentoRepository documentoRepository;
     private final TipoDocumentoRepository tipoDocumentoRepository;
     private final ColaboradorRepository colaboradorRepository;
+    private final EmpresaRepository empresaRepository;
     private final UsuarioRepository usuarioRepository;
     private final ArquivoStorageService arquivoStorageService;
     private final NotificacaoService notificacaoService;
@@ -83,6 +86,7 @@ public class DocumentoService {
     public DocumentoService(DocumentoRepository documentoRepository,
             TipoDocumentoRepository tipoDocumentoRepository,
             ColaboradorRepository colaboradorRepository,
+            EmpresaRepository empresaRepository,
             UsuarioRepository usuarioRepository,
             ArquivoStorageService arquivoStorageService,
             NotificacaoService notificacaoService,
@@ -90,6 +94,7 @@ public class DocumentoService {
         this.documentoRepository = documentoRepository;
         this.tipoDocumentoRepository = tipoDocumentoRepository;
         this.colaboradorRepository = colaboradorRepository;
+        this.empresaRepository = empresaRepository;
         this.usuarioRepository = usuarioRepository;
         this.arquivoStorageService = arquivoStorageService;
         this.notificacaoService = notificacaoService;
@@ -124,6 +129,15 @@ public class DocumentoService {
     public DocumentoResponse criar(Long tipoDocumentoId, String titulo, String descricao,
             LocalDate dataEmissao, LocalDate dataValidade, Long documentoBaseId,
             Long colaboradorId, Long medicoId, Boolean requerAssinaturaMedica, MultipartFile arquivo) {
+        return criar(tipoDocumentoId, titulo, descricao, dataEmissao, dataValidade,
+                documentoBaseId, colaboradorId, medicoId, requerAssinaturaMedica, null, null, arquivo);
+    }
+
+    @Transactional
+    public DocumentoResponse criar(Long tipoDocumentoId, String titulo, String descricao,
+            LocalDate dataEmissao, LocalDate dataValidade, Long documentoBaseId,
+            Long colaboradorId, Long medicoId, Boolean requerAssinaturaMedica,
+            Long empresaIdParam, Long especialistaId, MultipartFile arquivo) {
         if (tipoDocumentoId == null) {
             throw new RegraNegocioException("Informe o tipo de documento SST.");
         }
@@ -132,7 +146,21 @@ public class DocumentoService {
         }
         LocalDate hoje = LocalDate.now();
         LocalDate emissaoFinal = dataEmissao != null ? dataEmissao : hoje;
-        Long empresaId = TenantContext.resolverEmpresaId(null);
+
+        Colaborador colab = null;
+        Long empresaId;
+        if (colaboradorId != null) {
+            colab = colaboradorRepository.findById(colaboradorId)
+                    .orElseThrow(() -> new RecursoNaoEncontradoException("Colaborador não encontrado."));
+            TenantContext.exigirMesmaEmpresa(colab.getEmpresaId());
+            if (empresaIdParam != null && !colab.getEmpresaId().equals(empresaIdParam)) {
+                throw new RegraNegocioException("Colaborador não pertence à empresa informada.");
+            }
+            empresaId = colab.getEmpresaId();
+        } else {
+            empresaId = TenantContext.resolverEmpresaId(empresaIdParam);
+        }
+        Long empresaSstId = empresaRepository.findEmpresaSstIdById(empresaId).orElse(empresaId);
 
         TipoDocumento tipo = tipoDocumentoRepository.findById(tipoDocumentoId)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Tipo de documento não encontrado."));
@@ -150,12 +178,6 @@ public class DocumentoService {
                     .orElseThrow(() -> new RecursoNaoEncontradoException("Documento base não encontrado na empresa."));
         }
 
-        Colaborador colab = null;
-        if (colaboradorId != null) {
-            colab = colaboradorRepository.findByIdAndEmpresaId(colaboradorId, empresaId)
-                    .orElseThrow(() -> new RecursoNaoEncontradoException("Colaborador não encontrado na empresa."));
-        }
-
         boolean sigilo = tipo.isSigiloMedico();
         if (colab != null && (medicoId != null || Boolean.TRUE.equals(requerAssinaturaMedica)) && !sigilo) {
             throw new RegraNegocioException(
@@ -164,13 +186,24 @@ public class DocumentoService {
 
         Usuario medicoResponsavel = null;
         if (medicoId != null) {
-            medicoResponsavel = usuarioRepository.findByIdAndEmpresaId(medicoId, empresaId)
-                    .orElseThrow(() -> new RecursoNaoEncontradoException("Médico responsável não encontrado na empresa."));
-            AssinaturaMedica.atribuidaA(medicoResponsavel, empresaId);
+            medicoResponsavel = usuarioRepository.findByIdAndEmpresaId(medicoId, empresaSstId)
+                    .or(() -> usuarioRepository.findByIdAndEmpresaId(medicoId, empresaId))
+                    .orElseThrow(() -> new RecursoNaoEncontradoException("Médico responsável não encontrado na empresa SST."));
+            AssinaturaMedica.atribuidaA(medicoResponsavel, empresaId, empresaSstId);
         }
 
         Usuario autor = usuarioRepository.findById(TenantContext.exigirUsuario().getId())
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Usuário não encontrado."));
+
+        Usuario especialistaResp = null;
+        if (autor.getPerfil() == Perfil.ESPECIALISTA_SST) {
+            especialistaResp = autor;
+        } else if (especialistaId != null) {
+            especialistaResp = usuarioRepository.findByIdAndEmpresaId(especialistaId, empresaSstId)
+                    .or(() -> usuarioRepository.findByIdAndEmpresaId(especialistaId, empresaId))
+                    .filter(u -> u.getPerfil() == Perfil.ESPECIALISTA_SST && u.isAtivo())
+                    .orElseThrow(() -> new RecursoNaoEncontradoException("Especialista em SST responsável não encontrado."));
+        }
 
         int proximaVersao = documentoRepository
                 .findTopByEmpresaIdAndTipoDocumentoIdOrderByVersaoDesc(empresaId, tipo.getId())
@@ -186,6 +219,7 @@ public class DocumentoService {
         d.setDocumentoBase(docBase);
         d.setColaborador(colab);
         d.setMedicoResponsavel(medicoResponsavel);
+        d.setEspecialistaResponsavel(especialistaResp);
         d.setSigiloMedico(sigilo);
         d.setValidadoSst(true);
         if (autor.getPerfil() == Perfil.ESPECIALISTA_SST) {
@@ -223,7 +257,7 @@ public class DocumentoService {
                 notificacaoService.notificarUsuario(medicoResponsavel,
                         TipoNotificacao.LAUDO_PENDENTE_ASSINATURA, tituloSig, msgSig, null, salvo, null, null);
             } else {
-                notificacaoService.notificarPerfisDaEmpresa(empresaId, Set.of(Perfil.MEDICO_TRABALHO),
+                notificacaoService.notificarPerfisDaEmpresa(empresaSstId, Set.of(Perfil.MEDICO_TRABALHO),
                         TipoNotificacao.LAUDO_PENDENTE_ASSINATURA, tituloSig, msgSig, null, salvo, null, null);
             }
             return paraResposta(salvo, hoje, true);
@@ -234,12 +268,23 @@ public class DocumentoService {
             String tSst = "Novo " + tipo.getSigla() + " enviado pelo RH para validação";
             String mSst = "O RH enviou o documento " + tipo.getSigla() + " ('" + salvo.getTitulo()
                     + "', v" + salvo.getVersao() + ") para validação técnica do Especialista em SST.";
-            notificacaoService.notificarPerfisDaEmpresa(empresaId, Set.of(Perfil.ESPECIALISTA_SST),
-                    TipoNotificacao.PREVENTIVO, tSst, mSst, null, salvo, null, null);
+            if (especialistaResp != null) {
+                notificacaoService.notificarUsuario(especialistaResp,
+                        TipoNotificacao.PREVENTIVO, tSst, mSst, null, salvo, null, null);
+            } else {
+                notificacaoService.notificarPerfisDaEmpresa(empresaSstId, Set.of(Perfil.ESPECIALISTA_SST),
+                        TipoNotificacao.PREVENTIVO, tSst, mSst, null, salvo, null, null);
+            }
         }
 
-        List<Usuario> responsaveis = usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
-                empresaId, Set.of(Perfil.RH_EMPRESA, Perfil.ESPECIALISTA_SST));
+        List<Usuario> responsaveis = new ArrayList<>(
+                usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(empresaId, Set.of(Perfil.RH_EMPRESA)));
+        if (especialistaResp != null && especialistaResp.isAtivo()) {
+            responsaveis.add(especialistaResp);
+        } else {
+            responsaveis.addAll(usuarioRepository.findByEmpresaIdAndPerfilInAndAtivoTrue(
+                    empresaSstId, Set.of(Perfil.ESPECIALISTA_SST)));
+        }
 
         if (statusVal == StatusValidade.VENCIDO) {
             String t = "Documento SST cadastrado já vencido: " + tipo.getSigla() + " - " + salvo.getTitulo();
@@ -267,9 +312,17 @@ public class DocumentoService {
     @Transactional
     public DocumentoResponse validar(Long id) {
         Documento d = buscarDoTenant(id);
-        Usuario especialista = usuarioRepository.findById(TenantContext.exigirUsuario().getId())
+        UsuarioPrincipal atual = TenantContext.exigirUsuario();
+        if (!podeAcessarDocumento(d, atual)) {
+            throw new AccessDeniedException(
+                    "Acesso negado: documento protegido por sigilo médico ou fora da sua responsabilidade.");
+        }
+        Usuario especialista = usuarioRepository.findById(atual.getId())
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Usuário não encontrado."));
         d.setValidadoSst(true);
+        if (d.getEspecialistaResponsavel() == null) {
+            d.setEspecialistaResponsavel(especialista);
+        }
         d.setValidadoPor(especialista);
         d.setValidadoEm(OffsetDateTime.now());
         auditoriaService.registrar("VALIDAR_DOCUMENTO", "documentos", d.getId(), d.getEmpresaId(),
@@ -320,20 +373,33 @@ public class DocumentoService {
         if (perfil == Perfil.MEDICO_TRABALHO) {
             return d.getMedicoResponsavel() != null && d.getMedicoResponsavel().getId().equals(atual.getId());
         }
-        if (perfil == Perfil.RH_EMPRESA || perfil == Perfil.ESPECIALISTA_SST || perfil == Perfil.ADMIN_EMPRESA) {
+        if (perfil == Perfil.ESPECIALISTA_SST) {
+            if (d.isSigiloMedico()) {
+                return false;
+            }
+            if (d.getEspecialistaResponsavel() != null) {
+                return d.getEspecialistaResponsavel().getId().equals(atual.getId());
+            }
+            if (d.getEnviadoPor() != null && d.getEnviadoPor().getId().equals(atual.getId())) {
+                return true;
+            }
+            return !d.isValidadoSst()
+                    || (d.getEnviadoPor() != null && d.getEnviadoPor().getPerfil() == Perfil.RH_EMPRESA);
+        }
+        if (perfil == Perfil.RH_EMPRESA || perfil == Perfil.ADMIN_EMPRESA) {
             return !d.isSigiloMedico();
         }
         return false;
     }
 
     public Documento buscarDoTenant(Long id) {
-        if (TenantContext.isAdministrador()) {
-            return documentoRepository.findById(id)
-                    .orElseThrow(() -> new RecursoNaoEncontradoException("Documento não encontrado."));
-        }
-        Long empresaId = TenantContext.resolverEmpresaId(null);
-        return documentoRepository.findByIdAndEmpresaId(id, empresaId)
+        Documento d = documentoRepository.findById(id)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Documento não encontrado."));
+        if (TenantContext.isAdministrador()) {
+            return d;
+        }
+        TenantContext.exigirMesmaEmpresa(d.getEmpresaId());
+        return d;
     }
 
     public static Map<Long, Integer> calcularMaiorVersaoPorTipo(List<Documento> docs) {

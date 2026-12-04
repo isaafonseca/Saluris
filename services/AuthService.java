@@ -85,12 +85,15 @@ public class AuthService {
     }
 
     private UsuarioLogadoResponse paraResposta(Usuario u) {
-        String empresaNome = u.getEmpresaId() == null ? null
-                : empresaRepository.findById(u.getEmpresaId())
-                        .map(e -> e.getNomeFantasia() != null && !e.getNomeFantasia().isBlank()
-                                ? e.getNomeFantasia() : e.getRazaoSocial())
-                        .orElse(null);
-        return new UsuarioLogadoResponse(u.getId(), u.getNome(), u.getEmail(), u.getPerfil(), u.getEmpresaId(),
-                empresaNome, u.isDeveTrocarSenha(), u.getCrm(), u.getCrmUf());
+        Empresa emp = u.getEmpresaId() == null ? null
+                : empresaRepository.findById(u.getEmpresaId()).orElse(null);
+        String empresaNome = emp == null ? null
+                : (emp.getNomeFantasia() != null && !emp.getNomeFantasia().isBlank()
+                        ? emp.getNomeFantasia() : emp.getRazaoSocial());
+        return new UsuarioLogadoResponse(
+                u.getId(), u.getNome(), u.getEmail(), u.getPerfil(), u.getEmpresaId(),
+                empresaNome, u.isDeveTrocarSenha(), u.getCrm(), u.getCrmUf(),
+                emp != null ? emp.getTipo() : null,
+                emp != null ? emp.getEmpresaSstId() : null);
     }
 }

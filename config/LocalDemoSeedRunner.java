@@ -11,6 +11,7 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.annotation.Order;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +42,7 @@ import br.com.saluris.domain.enums.PorteEmpresa;
 import br.com.saluris.domain.enums.StatusEnvioEmail;
 import br.com.saluris.domain.enums.StatusFluxoExame;
 import br.com.saluris.domain.enums.StatusLaudo;
+import br.com.saluris.domain.enums.TipoEmpresa;
 import br.com.saluris.domain.enums.TipoNotificacao;
 import br.com.saluris.repository.ColaboradorRepository;
 import br.com.saluris.repository.DocumentoRepository;
@@ -65,8 +67,8 @@ import br.com.saluris.shared.util.ValidadeCalculator;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Popula dados de demonstração no perfil {@code local} (uma empresa cliente, usuários dos 4 perfis,
- * estrutura organizacional, matriz de periodicidade, colaboradores, exames, documentos PGR/PCMSO e laudo),
+ * Popula dados de demonstração no perfil {@code local} (empresa de SST + empresa cliente vinculada,
+ * usuários operacionais, estrutura organizacional, matriz de periodicidade, colaboradores, exames, documentos e laudos),
  * permitindo testar imediatamente todas as telas do sistema.
  */
 @Component
@@ -76,6 +78,8 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(LocalDemoSeedRunner.class);
     private static final String SENHA_PADRAO = "Saluris@2026!";
+    private static final String CNPJ_SST = "27865757000102";
+    private static final String CNPJ_CLIENTE = "11222333000181";
 
     private final EmpresaRepository empresaRepository;
     private final UsuarioRepository usuarioRepository;
@@ -97,6 +101,7 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
     private final EnvioEmailRepository envioEmailRepository;
     private final PasswordEncoder passwordEncoder;
     private final ArquivoStorageService arquivoStorageService;
+    private final JdbcTemplate jdbcTemplate;
 
     public LocalDemoSeedRunner(EmpresaRepository empresaRepository,
             UsuarioRepository usuarioRepository,
@@ -117,7 +122,8 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
             LogAuditoriaRepository logAuditoriaRepository,
             EnvioEmailRepository envioEmailRepository,
             PasswordEncoder passwordEncoder,
-            ArquivoStorageService arquivoStorageService) {
+            ArquivoStorageService arquivoStorageService,
+            JdbcTemplate jdbcTemplate) {
         this.empresaRepository = empresaRepository;
         this.usuarioRepository = usuarioRepository;
         this.unidadeRepository = unidadeRepository;
@@ -138,56 +144,98 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
         this.envioEmailRepository = envioEmailRepository;
         this.passwordEncoder = passwordEncoder;
         this.arquivoStorageService = arquivoStorageService;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        if (empresaRepository.findByCnpj("11222333000181").isEmpty()
+        if (empresaRepository.findByCnpj(CNPJ_CLIENTE).isEmpty()
                 && usuarioRepository.findByEmailIgnoreCase("especialista@saluris.com.br").isEmpty()) {
             seedBaseDemoData();
         } else {
-            garantirAdminEmpresaDemo();
+            garantirEstruturaDuasEmpresasDemo();
         }
         seedComplementarSeVazio();
     }
 
-    private void garantirAdminEmpresaDemo() {
-        empresaRepository.findByCnpj("11222333000181").ifPresent(emp -> {
-            boolean possuiAdminEmpresa = usuarioRepository
-                    .findFirstByEmpresaIdAndPerfilOrderByIdAsc(emp.getId(), Perfil.ADMIN_EMPRESA)
-                    .isPresent();
-            if (!possuiAdminEmpresa && usuarioRepository.findByEmailIgnoreCase("empresa@saluris.com.br").isEmpty()) {
-                String hash = passwordEncoder.encode(SENHA_PADRAO);
-                criarUsuario("Mariana Costa (Conta Principal PortoLog)", "empresa@saluris.com.br",
-                        hash, Perfil.ADMIN_EMPRESA, emp.getId(), null, null);
+    private void garantirEstruturaDuasEmpresasDemo() {
+        Empresa sst = empresaRepository.findByCnpj(CNPJ_SST).orElseGet(this::criarEmpresaSstDemo);
+        empresaRepository.findByCnpj(CNPJ_CLIENTE).ifPresent(emp -> {
+            if (emp.getTipo() != TipoEmpresa.CLIENTE || !sst.getId().equals(emp.getEmpresaSstId())) {
+                emp.setTipo(TipoEmpresa.CLIENTE);
+                emp.setEmpresaSstId(sst.getId());
+                empresaRepository.save(emp);
             }
+        });
+
+        for (String emailSst : List.of("empresa@saluris.com.br", "especialista@saluris.com.br", "medico@saluris.com.br")) {
+            usuarioRepository.findByEmailIgnoreCase(emailSst).ifPresent(u -> {
+                if (!sst.getId().equals(u.getEmpresaId())) {
+                    jdbcTemplate.update("UPDATE usuarios SET empresa_id = ? WHERE id = ?", sst.getId(), u.getId());
+                }
+            });
+        }
+
+        boolean possuiAdminEmpresa = usuarioRepository
+                .findFirstByEmpresaIdAndPerfilOrderByIdAsc(sst.getId(), Perfil.ADMIN_EMPRESA)
+                .isPresent();
+        if (!possuiAdminEmpresa && usuarioRepository.findByEmailIgnoreCase("empresa@saluris.com.br").isEmpty()) {
+            String hash = passwordEncoder.encode(SENHA_PADRAO);
+            criarUsuario("Mariana Costa (Admin Clínica SST)", "empresa@saluris.com.br",
+                    hash, Perfil.ADMIN_EMPRESA, sst.getId(), null, null);
+        }
+
+        usuarioRepository.findByEmailIgnoreCase("especialista@saluris.com.br").ifPresent(esp -> {
+            jdbcTemplate.update("UPDATE exames SET especialista_id = ? WHERE especialista_id IS NULL", esp.getId());
+            jdbcTemplate.update("UPDATE documentos SET especialista_id = ? WHERE especialista_id IS NULL AND enviado_por = ?",
+                    esp.getId(), esp.getId());
         });
     }
 
+    private Empresa criarEmpresaSstDemo() {
+        Empresa sst = new Empresa();
+        sst.setTipo(TipoEmpresa.SST);
+        sst.setEmpresaSstId(null);
+        sst.setCnpj(CNPJ_SST);
+        sst.setRazaoSocial("Clínica 39 Medicina e Engenharia de SST Ltda.");
+        sst.setNomeFantasia("Clínica 39 SST");
+        sst.setSetorAtuacao("Saúde e Segurança do Trabalho");
+        sst.setPorte(PorteEmpresa.MEDIO);
+        sst.setContatoNome("Mariana Costa");
+        sst.setEmailContato("contato@clinica39sst.com.br");
+        sst.setTelefone("(13) 3210-3900");
+        sst.setAtiva(true);
+        return empresaRepository.save(sst);
+    }
+
     private void seedBaseDemoData() {
-        log.info("Criando dados iniciais de demonstração...");
+        log.info("Criando dados iniciais de demonstração (arquitetura SST + Cliente)...");
         String hash = passwordEncoder.encode(SENHA_PADRAO);
 
+        Empresa sst = criarEmpresaSstDemo();
+
         Empresa emp = new Empresa();
-        emp.setCnpj("11222333000181");
+        emp.setTipo(TipoEmpresa.CLIENTE);
+        emp.setEmpresaSstId(sst.getId());
+        emp.setCnpj(CNPJ_CLIENTE);
         emp.setRazaoSocial("Porto Logística e Operações Portuárias S.A.");
         emp.setNomeFantasia("PortoLog Santos");
         emp.setSetorAtuacao("Operações Portuárias e Logística Industrial");
         emp.setPorte(PorteEmpresa.MEDIO);
-        emp.setContatoNome("Mariana Costa");
+        emp.setContatoNome("Fernanda Almeida");
         emp.setEmailContato("contato@portolog.com.br");
         emp.setTelefone("(13) 3222-4500");
         emp.setAtiva(true);
         emp = empresaRepository.save(emp);
 
-        criarUsuario("Mariana Costa (Conta Principal PortoLog)", "empresa@saluris.com.br",
-                hash, Perfil.ADMIN_EMPRESA, emp.getId(), null, null);
+        criarUsuario("Mariana Costa (Admin Clínica SST)", "empresa@saluris.com.br",
+                hash, Perfil.ADMIN_EMPRESA, sst.getId(), null, null);
         Usuario especialista = criarUsuario("Carlos Eduardo (Especialista SST)", "especialista@saluris.com.br",
-                hash, Perfil.ESPECIALISTA_SST, emp.getId(), null, null);
+                hash, Perfil.ESPECIALISTA_SST, sst.getId(), null, null);
         Usuario medico = criarUsuario("Dra. Helena Prado (Médica do Trabalho)", "medico@saluris.com.br",
-                hash, Perfil.MEDICO_TRABALHO, emp.getId(), "148920", "SP");
-        Usuario rh = criarUsuario("Fernanda Almeida (RH)", "rh@saluris.com.br",
+                hash, Perfil.MEDICO_TRABALHO, sst.getId(), "148920", "SP");
+        Usuario rh = criarUsuario("Fernanda Almeida (RH PortoLog)", "rh@saluris.com.br",
                 hash, Perfil.RH_EMPRESA, emp.getId(), null, null);
 
         Unidade uSantos = criarUnidade(emp.getId(), "Terminal Margem Direita - Santos", "Santos", "SP");
@@ -255,6 +303,10 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
             pgr.setStatusValidade(ValidadeCalculator.classificar(pgr.getDataValidade(), hoje));
             pgr.setArquivo(gerarPdfDemo(emp.getId(), "PGR-PortoLog-2026.pdf", "Programa de Gerenciamento de Riscos - NR-01"));
             pgr.setEnviadoPor(especialista);
+            pgr.setEspecialistaResponsavel(especialista);
+            pgr.setValidadoSst(true);
+            pgr.setValidadoPor(especialista);
+            pgr.setValidadoEm(OffsetDateTime.now());
             pgr = documentoRepository.save(pgr);
 
             Documento pcmso = new Documento();
@@ -294,26 +346,30 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
     }
 
     private void seedComplementarSeVazio() {
-        Empresa emp = empresaRepository.findByCnpj("11222333000181").orElse(null);
-        if (emp == null) {
+        Empresa sst = empresaRepository.findByCnpj(CNPJ_SST).orElse(null);
+        Empresa emp = empresaRepository.findByCnpj(CNPJ_CLIENTE).orElse(null);
+        if (sst == null || emp == null) {
             return;
         }
         LocalDate hoje = LocalDate.now();
-        List<Usuario> usuarios = usuarioRepository.findAll().stream()
+        List<Usuario> usuariosSst = usuarioRepository.findAll().stream()
+                .filter(u -> sst.getId().equals(u.getEmpresaId()) && u.getPerfil().isOperacionalEmpresa())
+                .toList();
+        List<Usuario> usuariosCli = usuarioRepository.findAll().stream()
                 .filter(u -> emp.getId().equals(u.getEmpresaId()) && u.getPerfil().isOperacionalEmpresa())
                 .toList();
-        if (usuarios.isEmpty()) {
+        if (usuariosSst.isEmpty() || usuariosCli.isEmpty()) {
             return;
         }
-        Usuario especialista = usuarios.stream()
+        Usuario especialista = usuariosSst.stream()
                 .filter(u -> u.getPerfil() == Perfil.ESPECIALISTA_SST)
-                .findFirst().orElse(usuarios.get(0));
-        Usuario medico = usuarios.stream()
+                .findFirst().orElse(usuariosSst.get(0));
+        Usuario medico = usuariosSst.stream()
                 .filter(u -> u.getPerfil() == Perfil.MEDICO_TRABALHO)
                 .findFirst().orElse(especialista);
-        Usuario rh = usuarios.stream()
+        Usuario rh = usuariosCli.stream()
                 .filter(u -> u.getPerfil() == Perfil.RH_EMPRESA)
-                .findFirst().orElse(especialista);
+                .findFirst().orElse(usuariosCli.get(0));
         List<Colaborador> colaboradores = colaboradorRepository.findAll();
         Colaborador c1 = colaboradores.isEmpty() ? null : colaboradores.get(0);
         Colaborador c2 = colaboradores.size() > 1 ? colaboradores.get(1) : c1;
@@ -332,6 +388,10 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
                 ltcat.setStatusValidade(ValidadeCalculator.classificar(ltcat.getDataValidade(), hoje));
                 ltcat.setArquivo(gerarPdfDemo(emp.getId(), "LTCAT-Guarani-Manutencao.pdf", "LTCAT - Manutencao Industrial"));
                 ltcat.setEnviadoPor(especialista);
+                ltcat.setEspecialistaResponsavel(especialista);
+                ltcat.setValidadoSst(true);
+                ltcat.setValidadoPor(especialista);
+                ltcat.setValidadoEm(OffsetDateTime.now());
                 documentoRepository.save(ltcat);
             }
         }
@@ -349,6 +409,7 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
                 eEsp.setColaborador(c1);
                 eEsp.setTipoExame(exEspiro);
                 eEsp.setMatrizExame(mRef);
+                eEsp.setEspecialistaResponsavel(especialista);
                 eEsp.setPeriodicidadeMeses(12);
                 eEsp.setDataVencimento(hoje.plusDays(25));
                 eEsp.setStatusValidade(ValidadeCalculator.classificar(eEsp.getDataVencimento(), hoje));
@@ -360,6 +421,7 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
                 eHem.setColaborador(c2);
                 eHem.setTipoExame(exHemo);
                 eHem.setMatrizExame(mRef);
+                eHem.setEspecialistaResponsavel(especialista);
                 eHem.setPeriodicidadeMeses(12);
                 eHem.setDataVencimento(hoje.plusMonths(8));
                 eHem.setStatusValidade(ValidadeCalculator.classificar(eHem.getDataVencimento(), hoje));
@@ -371,6 +433,7 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
                 eGli.setColaborador(c2);
                 eGli.setTipoExame(exGlic);
                 eGli.setMatrizExame(mRef);
+                eGli.setEspecialistaResponsavel(especialista);
                 eGli.setPeriodicidadeMeses(12);
                 eGli.setDataVencimento(hoje.minusDays(3));
                 eGli.setStatusValidade(ValidadeCalculator.classificar(eGli.getDataVencimento(), hoje));
@@ -394,7 +457,7 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
                 lHomologado.setDataValidade(hoje.plusMonths(9));
                 lHomologado.setArquivo(gerarPdfDemo(emp.getId(), "Laudo-Periculosidade-NR16.pdf", "Laudo de Periculosidade NR-16 Homologado"));
                 lHomologado.setCriadoPor(especialista);
-                lHomologado.homologar(medico);
+                lHomologado.homologar(medico, sst.getId());
                 laudoRepository.save(lHomologado);
 
                 TipoLaudo tErgo = tiposLaudo.size() > 3 ? tiposLaudo.get(3) : tiposLaudo.get(0);
@@ -409,7 +472,8 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
                 lRevisado.setDataValidade(hoje.plusMonths(12));
                 lRevisado.setArquivo(gerarPdfDemo(emp.getId(), "AET-Postos-Administrativos.pdf", "AET - Analise Ergonomica NR-17"));
                 lRevisado.setCriadoPor(especialista);
-                lRevisado.recusar(medico, "Solicitada inclusão das medições de iluminância (luxímetro) conforme NHO-11 antes da homologação final.");
+                lRevisado.recusar(medico, sst.getId(),
+                        "Solicitada inclusão das medições de iluminância (luxímetro) conforme NHO-11 antes da homologação final.");
                 laudoRepository.save(lRevisado);
             }
         }
@@ -419,11 +483,7 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
             List<Documento> docs = documentoRepository.findAll();
             List<Laudo> laudos = laudoRepository.findAll();
 
-            for (Usuario u : usuarios) {
-                if (u.getEmpresaId() == null || !u.getEmpresaId().equals(emp.getId())
-                        || !u.getPerfil().isOperacionalEmpresa()) {
-                    continue;
-                }
+            for (Usuario u : List.of(especialista, medico, rh)) {
                 Long empId = u.getEmpresaId();
                 if (!exames.isEmpty()) {
                     Notificacao n1 = new Notificacao();
@@ -464,11 +524,7 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
         }
 
         if (iaConversaRepository.count() == 0) {
-            for (Usuario u : usuarios) {
-                if (u.getEmpresaId() == null || !u.getEmpresaId().equals(emp.getId())
-                        || !u.getPerfil().isOperacionalEmpresa()) {
-                    continue;
-                }
+            for (Usuario u : List.of(especialista, rh)) {
                 Long empId = u.getEmpresaId();
                 IaConversa conv = new IaConversa();
                 conv.setEmpresaId(empId);
@@ -618,6 +674,7 @@ public class LocalDemoSeedRunner implements ApplicationRunner {
         e.setColaborador(c);
         e.setTipoExame(m.getTipoExame());
         e.setMatrizExame(m);
+        e.setEspecialistaResponsavel(m.getConfiguradoPor());
         e.setPeriodicidadeMeses(m.getPeriodicidadeMeses());
         e.setDataVencimento(vencimento);
         e.setStatusValidade(ValidadeCalculator.classificar(vencimento, hoje));

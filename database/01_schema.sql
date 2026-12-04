@@ -106,6 +106,8 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 -- -----------------------------------------------------------------------------
 CREATE TABLE empresas (
     id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tipo           VARCHAR(15)  NOT NULL DEFAULT 'SST',
+    empresa_sst_id BIGINT,
     cnpj           CHAR(14)     NOT NULL,
     razao_social   VARCHAR(200) NOT NULL,
     nome_fantasia  VARCHAR(200),
@@ -117,11 +119,18 @@ CREATE TABLE empresas (
     ativa          BOOLEAN      NOT NULL DEFAULT TRUE,
     criado_em      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     atualizado_em  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CONSTRAINT fk_empresas_sst FOREIGN KEY (empresa_sst_id)
+        REFERENCES empresas (id) ON DELETE RESTRICT,
     CONSTRAINT uk_empresas_cnpj UNIQUE (cnpj),
+    CONSTRAINT ck_empresas_tipo CHECK (tipo IN ('SST', 'CLIENTE')),
+    CONSTRAINT ck_empresas_tipo_sst CHECK (
+        (tipo = 'SST' AND empresa_sst_id IS NULL)
+        OR (tipo = 'CLIENTE' AND empresa_sst_id IS NOT NULL)),
     CONSTRAINT ck_empresas_cnpj CHECK (fn_valida_cnpj(cnpj)),
     CONSTRAINT ck_empresas_porte CHECK (porte IN ('MEI', 'ME', 'EPP', 'MEDIO', 'GRANDE')),
     CONSTRAINT ck_empresas_email CHECK (email_contato ~* '^[^@\s]+@[^@\s]+\.[^@\s]+$')
 );
+CREATE INDEX ix_empresas_sst ON empresas (empresa_sst_id);
 
 -- -----------------------------------------------------------------------------
 -- 2. UNIDADES de trabalho da empresa (colaborador = função + setor + unidade)
@@ -284,8 +293,8 @@ CREATE TABLE matriz_exames (
         REFERENCES setores (id, empresa_id) ON DELETE CASCADE,
     CONSTRAINT fk_matriz_tipo_exame FOREIGN KEY (tipo_exame_id)
         REFERENCES tipos_exame (id) ON DELETE RESTRICT,
-    CONSTRAINT fk_matriz_configurado_por FOREIGN KEY (configurado_por, empresa_id)
-        REFERENCES usuarios (id, empresa_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_matriz_configurado_por FOREIGN KEY (configurado_por)
+        REFERENCES usuarios (id) ON DELETE RESTRICT,
     CONSTRAINT uk_matriz_funcao_setor_exame UNIQUE (funcao_id, setor_id, tipo_exame_id),
     CONSTRAINT ck_matriz_periodicidade CHECK (periodicidade_meses BETWEEN 6 AND 24)
 );
@@ -344,6 +353,7 @@ CREATE TABLE exames (
     colaborador_id      BIGINT      NOT NULL,
     tipo_exame_id       BIGINT      NOT NULL,
     matriz_exame_id     BIGINT,                          -- origem da regra (pode ser removida)
+    especialista_id     BIGINT,                          -- especialista SST vinculado
     periodicidade_meses SMALLINT    NOT NULL,
     -- agendamento
     data_agendada       DATE,
@@ -375,8 +385,10 @@ CREATE TABLE exames (
         REFERENCES tipos_exame (id) ON DELETE RESTRICT,
     CONSTRAINT fk_exames_matriz FOREIGN KEY (matriz_exame_id)
         REFERENCES matriz_exames (id) ON DELETE SET NULL,
-    CONSTRAINT fk_exames_medico FOREIGN KEY (medico_id, empresa_id)
-        REFERENCES usuarios (id, empresa_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_exames_especialista FOREIGN KEY (especialista_id)
+        REFERENCES usuarios (id) ON DELETE SET NULL,
+    CONSTRAINT fk_exames_medico FOREIGN KEY (medico_id)
+        REFERENCES usuarios (id) ON DELETE RESTRICT,
     CONSTRAINT fk_exames_agendado_por FOREIGN KEY (agendado_por, empresa_id)
         REFERENCES usuarios (id, empresa_id) ON DELETE RESTRICT,
     CONSTRAINT uk_exames_id_empresa UNIQUE (id, empresa_id),
@@ -425,6 +437,7 @@ CREATE TABLE documentos (
     documento_base_id  BIGINT,
     colaborador_id     BIGINT,
     medico_id          BIGINT,
+    especialista_id    BIGINT,
     sigilo_medico      BOOLEAN      NOT NULL DEFAULT FALSE,
     validado_sst       BOOLEAN      NOT NULL DEFAULT TRUE,
     validado_por       BIGINT,
@@ -449,12 +462,14 @@ CREATE TABLE documentos (
         REFERENCES tipos_documento (id) ON DELETE RESTRICT,
     CONSTRAINT fk_documentos_colaborador FOREIGN KEY (colaborador_id, empresa_id)
         REFERENCES colaboradores (id, empresa_id) ON DELETE RESTRICT,
-    CONSTRAINT fk_documentos_medico FOREIGN KEY (medico_id, empresa_id)
-        REFERENCES usuarios (id, empresa_id) ON DELETE RESTRICT,
-    CONSTRAINT fk_documentos_validado_por FOREIGN KEY (validado_por, empresa_id)
-        REFERENCES usuarios (id, empresa_id) ON DELETE RESTRICT,
-    CONSTRAINT fk_documentos_enviado_por FOREIGN KEY (enviado_por, empresa_id)
-        REFERENCES usuarios (id, empresa_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_documentos_medico FOREIGN KEY (medico_id)
+        REFERENCES usuarios (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_documentos_especialista FOREIGN KEY (especialista_id)
+        REFERENCES usuarios (id) ON DELETE SET NULL,
+    CONSTRAINT fk_documentos_validado_por FOREIGN KEY (validado_por)
+        REFERENCES usuarios (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_documentos_enviado_por FOREIGN KEY (enviado_por)
+        REFERENCES usuarios (id) ON DELETE RESTRICT,
     CONSTRAINT uk_documentos_id_empresa UNIQUE (id, empresa_id),
     CONSTRAINT fk_documentos_base FOREIGN KEY (documento_base_id, empresa_id)
         REFERENCES documentos (id, empresa_id) ON DELETE RESTRICT,
@@ -509,10 +524,10 @@ CREATE TABLE laudos (
         REFERENCES colaboradores (id, empresa_id) ON DELETE RESTRICT,
     CONSTRAINT fk_laudos_exame FOREIGN KEY (exame_id, empresa_id)
         REFERENCES exames (id, empresa_id) ON DELETE RESTRICT,
-    CONSTRAINT fk_laudos_criado_por FOREIGN KEY (criado_por, empresa_id)
-        REFERENCES usuarios (id, empresa_id) ON DELETE RESTRICT,
-    CONSTRAINT fk_laudos_medico FOREIGN KEY (medico_id, empresa_id)
-        REFERENCES usuarios (id, empresa_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_laudos_criado_por FOREIGN KEY (criado_por)
+        REFERENCES usuarios (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_laudos_medico FOREIGN KEY (medico_id)
+        REFERENCES usuarios (id) ON DELETE RESTRICT,
     CONSTRAINT uk_laudos_id_empresa UNIQUE (id, empresa_id),
     CONSTRAINT ck_laudos_status CHECK (status IN
         ('AGUARDANDO_ASSINATURA', 'HOMOLOGADO', 'REVISADO_PENDENTE')),
@@ -556,16 +571,16 @@ CREATE TABLE notificacoes (
     lida            BOOLEAN      NOT NULL DEFAULT FALSE,
     lida_em         TIMESTAMPTZ,
     criado_em       TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    CONSTRAINT fk_notif_usuario FOREIGN KEY (usuario_id, empresa_id)
-        REFERENCES usuarios (id, empresa_id) ON DELETE CASCADE,
-    CONSTRAINT fk_notif_exame FOREIGN KEY (exame_id, empresa_id)
-        REFERENCES exames (id, empresa_id) ON DELETE CASCADE,
-    CONSTRAINT fk_notif_documento FOREIGN KEY (documento_id, empresa_id)
-        REFERENCES documentos (id, empresa_id) ON DELETE CASCADE,
-    CONSTRAINT fk_notif_laudo FOREIGN KEY (laudo_id, empresa_id)
-        REFERENCES laudos (id, empresa_id) ON DELETE CASCADE,
-    CONSTRAINT fk_notif_colaborador FOREIGN KEY (colaborador_id, empresa_id)
-        REFERENCES colaboradores (id, empresa_id) ON DELETE CASCADE,
+    CONSTRAINT fk_notif_usuario FOREIGN KEY (usuario_id)
+        REFERENCES usuarios (id) ON DELETE CASCADE,
+    CONSTRAINT fk_notif_exame FOREIGN KEY (exame_id)
+        REFERENCES exames (id) ON DELETE CASCADE,
+    CONSTRAINT fk_notif_documento FOREIGN KEY (documento_id)
+        REFERENCES documentos (id) ON DELETE CASCADE,
+    CONSTRAINT fk_notif_laudo FOREIGN KEY (laudo_id)
+        REFERENCES laudos (id) ON DELETE CASCADE,
+    CONSTRAINT fk_notif_colaborador FOREIGN KEY (colaborador_id)
+        REFERENCES colaboradores (id) ON DELETE CASCADE,
     CONSTRAINT ck_notif_tipo CHECK (tipo IN
         ('PREVENTIVO', 'URGENCIA', 'LAUDO_PENDENTE_ASSINATURA', 'LAUDO_HOMOLOGADO',
          'LAUDO_REVISADO_PENDENTE', 'EXAME_PENDENTE_ASSINATURA', 'EXAME_HOMOLOGADO',

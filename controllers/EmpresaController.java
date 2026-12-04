@@ -45,20 +45,20 @@ public class EmpresaController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize(Perfis.ADMIN)
+    @PreAuthorize(Perfis.GERENCIAR_USUARIOS)
     public EmpresaService.EmpresaResponse criar(@Valid @RequestBody EmpresaService.EmpresaForm form) {
         return empresaService.criar(form);
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize(Perfis.ADMIN)
+    @PreAuthorize(Perfis.GERENCIAR_USUARIOS)
     public EmpresaService.EmpresaResponse atualizar(@PathVariable Long id,
             @Valid @RequestBody EmpresaService.EmpresaForm form) {
         return empresaService.atualizar(id, form);
     }
 
     @PatchMapping("/{id}/ativa")
-    @PreAuthorize(Perfis.ADMIN)
+    @PreAuthorize(Perfis.GERENCIAR_USUARIOS)
     public EmpresaService.EmpresaResponse alterarAtiva(@PathVariable Long id,
             @Valid @RequestBody AtivaRequest req) {
         return empresaService.alterarAtiva(id, req.ativa());
@@ -66,7 +66,7 @@ public class EmpresaController {
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize(Perfis.ADMIN)
+    @PreAuthorize(Perfis.GERENCIAR_USUARIOS)
     public void excluir(@PathVariable Long id) {
         empresaService.excluir(id);
     }

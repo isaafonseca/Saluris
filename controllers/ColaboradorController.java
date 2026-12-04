@@ -35,7 +35,7 @@ public class ColaboradorController {
     }
 
     @GetMapping
-    @PreAuthorize(Perfis.CONFORMIDADE)
+    @PreAuthorize(Perfis.CONFORMIDADE_E_ADMIN_EMPRESA)
     public PageResponse<ColaboradorService.ColaboradorResponse> listar(
             @RequestParam(required = false) Long empresaId,
             @RequestParam(required = false) String busca,
@@ -46,7 +46,7 @@ public class ColaboradorController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize(Perfis.CONFORMIDADE)
+    @PreAuthorize(Perfis.CONFORMIDADE_E_ADMIN_EMPRESA)
     public ColaboradorService.ColaboradorDetalheResponse detalhar(@PathVariable Long id) {
         return colaboradorService.detalhar(id);
     }

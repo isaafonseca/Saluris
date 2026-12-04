@@ -46,6 +46,10 @@ public class Documento extends TenantAuditableEntity {
     @JoinColumn(name = "medico_id")
     private Usuario medicoResponsavel;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "especialista_id")
+    private Usuario especialistaResponsavel;
+
     @Column(name = "sigilo_medico", nullable = false)
     private boolean sigiloMedico = false;
 

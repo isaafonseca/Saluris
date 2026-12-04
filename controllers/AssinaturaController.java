@@ -1,11 +1,14 @@
 package br.com.saluris.controller;
 
+import java.util.List;
+
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import br.com.saluris.security.Perfis;
@@ -26,8 +29,27 @@ public class AssinaturaController {
     }
 
     @GetMapping("/pendentes")
-    public AssinaturaService.FilaAssinaturasResponse listarPendentes() {
-        return assinaturaService.listarPendentes();
+    public AssinaturaService.FilaAssinaturasResponse listarPendentes(
+            @RequestParam(required = false) Long empresaId) {
+        return assinaturaService.listarPendentes(empresaId);
+    }
+
+    @GetMapping("/exames/pendentes")
+    public List<ExameService.ExameResponse> listarExamesPendentes(
+            @RequestParam(required = false) Long empresaId) {
+        return assinaturaService.listarExamesPendentes(empresaId);
+    }
+
+    @GetMapping("/laudos/pendentes")
+    public AssinaturaService.FilaLaudosEDocumentosResponse listarLaudosPendentes(
+            @RequestParam(required = false) Long empresaId) {
+        return assinaturaService.listarLaudosEDocumentosPendentes(empresaId);
+    }
+
+    @GetMapping("/historico")
+    public AssinaturaService.HistoricoMedicoResponse listarHistorico(
+            @RequestParam(required = false) Long empresaId) {
+        return assinaturaService.listarHistorico(empresaId);
     }
 
     @PostMapping("/laudos/{id}/assinar")

@@ -29,6 +29,7 @@ import br.com.saluris.domain.enums.TipoNotificacao;
 import br.com.saluris.exception.RecursoNaoEncontradoException;
 import br.com.saluris.exception.RegraNegocioException;
 import br.com.saluris.repository.DocumentoRepository;
+import br.com.saluris.repository.EmpresaRepository;
 import br.com.saluris.repository.ExameRepository;
 import br.com.saluris.repository.MatrizExameRepository;
 import br.com.saluris.repository.UsuarioRepository;
@@ -84,6 +85,7 @@ public class ExameService {
     }
 
     private final ExameRepository exameRepository;
+    private final EmpresaRepository empresaRepository;
     private final UsuarioRepository usuarioRepository;
     private final DocumentoRepository documentoRepository;
     private final MatrizExameRepository matrizExameRepository;
@@ -93,6 +95,7 @@ public class ExameService {
     private final AuditoriaService auditoriaService;
 
     public ExameService(ExameRepository exameRepository,
+            EmpresaRepository empresaRepository,
             UsuarioRepository usuarioRepository,
             DocumentoRepository documentoRepository,
             MatrizExameRepository matrizExameRepository,
@@ -101,6 +104,7 @@ public class ExameService {
             EmailService emailService,
             AuditoriaService auditoriaService) {
         this.exameRepository = exameRepository;
+        this.empresaRepository = empresaRepository;
         this.usuarioRepository = usuarioRepository;
         this.documentoRepository = documentoRepository;
         this.matrizExameRepository = matrizExameRepository;
@@ -114,9 +118,10 @@ public class ExameService {
     public PageResponse<ExameResponse> listar(Long empresaIdParam, Long colaboradorId, Long tipoExameId,
             StatusValidade statusValidade, StatusFluxoExame statusFluxo, boolean incluirHistorico, Pageable pageable) {
         Long empresaId = TenantContext.resolverEmpresaIdOpcional(empresaIdParam);
+        Long especialistaId = TenantContext.isEspecialista() ? TenantContext.exigirUsuario().getId() : null;
         LocalDate hoje = LocalDate.now();
         Page<Exame> page = exameRepository.filtrar(empresaId, colaboradorId, tipoExameId, statusValidade, statusFluxo,
-                incluirHistorico, pageable);
+                incluirHistorico, especialistaId, pageable);
         return PageResponse.de(page, e -> paraResposta(e, hoje));
     }
 
@@ -133,13 +138,17 @@ public class ExameService {
         validarDocumentosBaseVigentes(exame.getEmpresaId(), hoje);
 
         // RF25: Bloqueia agendamento caso não haja periodicidade configurada para função + setor
-        boolean temPeriodicidade = matrizExameRepository.findByFuncaoIdAndSetorIdAndTipoExameId(
-                colab.getFuncao().getId(), colab.getSetor().getId(), exame.getTipoExame().getId()).isPresent();
-        if (!temPeriodicidade) {
-            throw new RegraNegocioException(
-                    "Agendamento bloqueado: não há periodicidade configurada na matriz de exames para a combinação Função '"
-                            + colab.getFuncao().getNome() + "' + Setor '" + colab.getSetor().getNome()
-                            + "'. Aguarde a configuração pelo Especialista em SST.");
+        MatrizExame regra = matrizExameRepository.findByFuncaoIdAndSetorIdAndTipoExameId(
+                        colab.getFuncao().getId(), colab.getSetor().getId(), exame.getTipoExame().getId())
+                .orElseThrow(() -> new RegraNegocioException(
+                        "Agendamento bloqueado: não há periodicidade configurada na matriz de exames para a combinação Função '"
+                                + colab.getFuncao().getNome() + "' + Setor '" + colab.getSetor().getNome()
+                                + "'. Aguarde a configuração pelo Especialista em SST."));
+        if (exame.getMatrizExame() == null) {
+            exame.setMatrizExame(regra);
+        }
+        if (exame.getEspecialistaResponsavel() == null && regra.getConfiguradoPor() != null) {
+            exame.setEspecialistaResponsavel(regra.getConfiguradoPor());
         }
 
         Usuario agendador = usuarioRepository.findById(TenantContext.exigirUsuario().getId())
@@ -158,8 +167,16 @@ public class ExameService {
         String msg = "O exame " + exame.getTipoExame().getNome() + " do colaborador " + colab.getNome()
                 + " foi agendado para " + req.dataAgendada() + " no local/clínica: " + exame.getLocalClinica() + ".";
         notificacaoService.notificarPerfisDaEmpresa(exame.getEmpresaId(),
-                Set.of(Perfil.RH_EMPRESA, Perfil.ESPECIALISTA_SST),
+                Set.of(Perfil.RH_EMPRESA),
                 TipoNotificacao.EXAME_AGENDADO, titulo, msg, exame, null, null, null);
+        if (exame.getEspecialistaResponsavel() != null && exame.getEspecialistaResponsavel().isAtivo()) {
+            notificacaoService.notificarUsuario(exame.getEspecialistaResponsavel(),
+                    TipoNotificacao.EXAME_AGENDADO, titulo, msg, exame, null, null, null);
+        } else {
+            notificacaoService.notificarPerfisDaEmpresa(resolverEmpresaSst(exame.getEmpresaId()),
+                    Set.of(Perfil.ESPECIALISTA_SST),
+                    TipoNotificacao.EXAME_AGENDADO, titulo, msg, exame, null, null, null);
+        }
 
         if (colab.getEmail() != null && !colab.getEmail().isBlank()) {
             emailService.enfileirar(null, colab.getEmail(), "[Saluris IA] " + titulo, msg, false);
@@ -225,7 +242,7 @@ public class ExameService {
         String titulo = "Exame aguardando assinatura: " + exame.getTipoExame().getNome();
         String msg = "O exame " + exame.getTipoExame().getNome() + " do colaborador "
                 + exame.getColaborador().getNome() + " aguarda validação e assinatura médica.";
-        notificacaoService.notificarPerfisDaEmpresa(exame.getEmpresaId(),
+        notificacaoService.notificarPerfisDaEmpresa(resolverEmpresaSst(exame.getEmpresaId()),
                 Set.of(Perfil.MEDICO_TRABALHO),
                 TipoNotificacao.EXAME_PENDENTE_ASSINATURA, titulo, msg, exame, null, null, null);
 
@@ -261,6 +278,7 @@ public class ExameService {
         e.setColaborador(colab);
         e.setTipoExame(item.getTipoExame());
         e.setMatrizExame(item);
+        e.setEspecialistaResponsavel(item.getConfiguradoPor());
         e.setPeriodicidadeMeses(item.getPeriodicidadeMeses());
         LocalDate venc = dataBase.plusMonths(item.getPeriodicidadeMeses());
         e.setDataVencimento(venc);
@@ -299,13 +317,33 @@ public class ExameService {
     }
 
     public Exame buscarDoTenant(Long id) {
-        if (TenantContext.isAdministrador()) {
-            return exameRepository.findById(id)
-                    .orElseThrow(() -> new RecursoNaoEncontradoException("Exame não encontrado."));
-        }
-        Long empresaId = TenantContext.resolverEmpresaId(null);
-        return exameRepository.findByIdAndEmpresaId(id, empresaId)
+        Exame exame = exameRepository.findById(id)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Exame não encontrado."));
+        if (TenantContext.isAdministrador()) {
+            return exame;
+        }
+        TenantContext.exigirMesmaEmpresa(exame.getEmpresaId());
+        UsuarioPrincipal atual = TenantContext.exigirUsuario();
+        if (atual.getPerfil() == Perfil.ESPECIALISTA_SST && !estaVinculadoAoEspecialista(exame, atual.getId())) {
+            throw new AccessDeniedException("Acesso negado: este exame não está vinculado a você.");
+        }
+        return exame;
+    }
+
+    public static boolean estaVinculadoAoEspecialista(Exame e, Long especialistaId) {
+        if (e == null || especialistaId == null) {
+            return false;
+        }
+        if (e.getEspecialistaResponsavel() != null) {
+            return especialistaId.equals(e.getEspecialistaResponsavel().getId());
+        }
+        return e.getMatrizExame() != null
+                && e.getMatrizExame().getConfiguradoPor() != null
+                && especialistaId.equals(e.getMatrizExame().getConfiguradoPor().getId());
+    }
+
+    private Long resolverEmpresaSst(Long empresaClienteId) {
+        return empresaRepository.findEmpresaSstIdById(empresaClienteId).orElse(empresaClienteId);
     }
 
     public static ExameResponse paraResposta(Exame e, LocalDate hoje) {

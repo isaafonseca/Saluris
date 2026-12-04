@@ -41,14 +41,27 @@ public interface ExameRepository extends JpaRepository<Exame, Long> {
     boolean existsByColaboradorIdAndTipoExameIdAndStatusFluxoIn(Long colaboradorId, Long tipoExameId,
             Collection<StatusFluxoExame> status);
 
+    default Page<Exame> filtrar(Long empresaId, Long colaboradorId, Long tipoExameId,
+            StatusValidade statusValidade, StatusFluxoExame statusFluxo,
+            boolean incluirHistorico, Pageable pageable) {
+        return filtrar(empresaId, colaboradorId, tipoExameId, statusValidade, statusFluxo,
+                incluirHistorico, null, pageable);
+    }
+
     @Query("""
             SELECT e FROM Exame e
+            LEFT JOIN e.especialistaResponsavel esp
+            LEFT JOIN e.matrizExame m
+            LEFT JOIN m.configuradoPor cfg
             WHERE (:empresaId IS NULL OR e.empresaId = :empresaId)
               AND (:colaboradorId IS NULL OR e.colaborador.id = :colaboradorId)
               AND (:tipoExameId IS NULL OR e.tipoExame.id = :tipoExameId)
               AND (:statusValidade IS NULL OR e.statusValidade = :statusValidade)
               AND (:statusFluxo IS NULL OR e.statusFluxo = :statusFluxo)
               AND (:incluirHistorico = true OR e.statusFluxo <> br.com.saluris.domain.enums.StatusFluxoExame.HOMOLOGADO)
+              AND (:especialistaId IS NULL
+                   OR esp.id = :especialistaId
+                   OR (esp IS NULL AND cfg.id = :especialistaId))
             """)
     Page<Exame> filtrar(@Param("empresaId") Long empresaId,
             @Param("colaboradorId") Long colaboradorId,
@@ -56,5 +69,6 @@ public interface ExameRepository extends JpaRepository<Exame, Long> {
             @Param("statusValidade") StatusValidade statusValidade,
             @Param("statusFluxo") StatusFluxoExame statusFluxo,
             @Param("incluirHistorico") boolean incluirHistorico,
+            @Param("especialistaId") Long especialistaId,
             Pageable pageable);
 }

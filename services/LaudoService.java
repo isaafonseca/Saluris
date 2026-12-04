@@ -23,6 +23,7 @@ import br.com.saluris.domain.enums.TipoNotificacao;
 import br.com.saluris.exception.RecursoNaoEncontradoException;
 import br.com.saluris.exception.RegraNegocioException;
 import br.com.saluris.repository.ColaboradorRepository;
+import br.com.saluris.repository.EmpresaRepository;
 import br.com.saluris.repository.LaudoRepository;
 import br.com.saluris.repository.TipoLaudoRepository;
 import br.com.saluris.repository.UsuarioRepository;
@@ -70,6 +71,7 @@ public class LaudoService {
     private final LaudoRepository laudoRepository;
     private final TipoLaudoRepository tipoLaudoRepository;
     private final ColaboradorRepository colaboradorRepository;
+    private final EmpresaRepository empresaRepository;
     private final UsuarioRepository usuarioRepository;
     private final ArquivoStorageService arquivoStorageService;
     private final NotificacaoService notificacaoService;
@@ -78,6 +80,7 @@ public class LaudoService {
     public LaudoService(LaudoRepository laudoRepository,
             TipoLaudoRepository tipoLaudoRepository,
             ColaboradorRepository colaboradorRepository,
+            EmpresaRepository empresaRepository,
             UsuarioRepository usuarioRepository,
             ArquivoStorageService arquivoStorageService,
             NotificacaoService notificacaoService,
@@ -85,6 +88,7 @@ public class LaudoService {
         this.laudoRepository = laudoRepository;
         this.tipoLaudoRepository = tipoLaudoRepository;
         this.colaboradorRepository = colaboradorRepository;
+        this.empresaRepository = empresaRepository;
         this.usuarioRepository = usuarioRepository;
         this.arquivoStorageService = arquivoStorageService;
         this.notificacaoService = notificacaoService;
@@ -120,6 +124,13 @@ public class LaudoService {
     @Transactional
     public LaudoResponse criar(Long tipoLaudoId, String titulo, String descricao,
             LocalDate dataEmissao, LocalDate dataValidade, Long colaboradorId, Long medicoId, MultipartFile arquivo) {
+        return criar(tipoLaudoId, titulo, descricao, dataEmissao, dataValidade, colaboradorId, medicoId, null, arquivo);
+    }
+
+    @Transactional
+    public LaudoResponse criar(Long tipoLaudoId, String titulo, String descricao,
+            LocalDate dataEmissao, LocalDate dataValidade, Long colaboradorId, Long medicoId,
+            Long empresaIdParam, MultipartFile arquivo) {
         if (tipoLaudoId == null) {
             throw new RegraNegocioException("Informe o tipo de laudo.");
         }
@@ -131,15 +142,23 @@ public class LaudoService {
             throw new RegraNegocioException("A data de validade não pode ser anterior à data de emissão.");
         }
 
-        Long empresaId = TenantContext.resolverEmpresaId(null);
+        Colaborador colab = null;
+        Long empresaId;
+        if (colaboradorId != null) {
+            colab = colaboradorRepository.findById(colaboradorId)
+                    .orElseThrow(() -> new RecursoNaoEncontradoException("Colaborador não encontrado."));
+            TenantContext.exigirMesmaEmpresa(colab.getEmpresaId());
+            if (empresaIdParam != null && !colab.getEmpresaId().equals(empresaIdParam)) {
+                throw new RegraNegocioException("Colaborador não pertence à empresa informada.");
+            }
+            empresaId = colab.getEmpresaId();
+        } else {
+            empresaId = TenantContext.resolverEmpresaId(empresaIdParam);
+        }
+        Long empresaSstId = empresaRepository.findEmpresaSstIdById(empresaId).orElse(empresaId);
+
         TipoLaudo tipo = tipoLaudoRepository.findById(tipoLaudoId)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Tipo de laudo não encontrado."));
-
-        Colaborador colab = null;
-        if (colaboradorId != null) {
-            colab = colaboradorRepository.findByIdAndEmpresaId(colaboradorId, empresaId)
-                    .orElseThrow(() -> new RecursoNaoEncontradoException("Colaborador não encontrado na empresa."));
-        }
 
         boolean sigilo = tipo.isSigiloMedico();
         if (colab != null && medicoId != null && !sigilo) {
@@ -149,8 +168,9 @@ public class LaudoService {
 
         Usuario medicoResponsavel = null;
         if (medicoId != null) {
-            medicoResponsavel = usuarioRepository.findByIdAndEmpresaId(medicoId, empresaId)
-                    .orElseThrow(() -> new RecursoNaoEncontradoException("Médico responsável não encontrado na empresa."));
+            medicoResponsavel = usuarioRepository.findByIdAndEmpresaId(medicoId, empresaSstId)
+                    .or(() -> usuarioRepository.findByIdAndEmpresaId(medicoId, empresaId))
+                    .orElseThrow(() -> new RecursoNaoEncontradoException("Médico responsável não encontrado na empresa SST."));
         }
 
         Usuario autor = usuarioRepository.findById(TenantContext.exigirUsuario().getId())
@@ -171,7 +191,7 @@ public class LaudoService {
         l.setArquivo(pdf);
         l.setCriadoPor(autor);
         if (medicoResponsavel != null) {
-            l.setAssinatura(AssinaturaMedica.atribuidaA(medicoResponsavel, empresaId));
+            l.setAssinatura(AssinaturaMedica.atribuidaA(medicoResponsavel, empresaId, empresaSstId));
         }
 
         Laudo salvo = laudoRepository.save(l);
@@ -186,7 +206,7 @@ public class LaudoService {
             notificacaoService.notificarUsuario(medicoResponsavel,
                     TipoNotificacao.LAUDO_PENDENTE_ASSINATURA, tituloNotif, msg, null, null, salvo, null);
         } else {
-            notificacaoService.notificarPerfisDaEmpresa(empresaId,
+            notificacaoService.notificarPerfisDaEmpresa(empresaSstId,
                     Set.of(Perfil.MEDICO_TRABALHO),
                     TipoNotificacao.LAUDO_PENDENTE_ASSINATURA, tituloNotif, msg, null, null, salvo, null);
         }
@@ -197,8 +217,14 @@ public class LaudoService {
     @Transactional
     public LaudoResponse reenviar(Long id, MultipartFile arquivo) {
         Laudo l = buscarDoTenant(id);
+        UsuarioPrincipal atual = TenantContext.exigirUsuario();
+        if (atual.getPerfil() == Perfil.ESPECIALISTA_SST
+                && (l.getCriadoPor() == null || !l.getCriadoPor().getId().equals(atual.getId()))) {
+            throw new AccessDeniedException("Acesso negado: este laudo pertence a outro Especialista em SST.");
+        }
+        Long empresaSstId = empresaRepository.findEmpresaSstIdById(l.getEmpresaId()).orElse(l.getEmpresaId());
         ArquivoPdf pdf = arquivoStorageService.armazenarPdf(arquivo, l.getEmpresaId());
-        l.reenviar(pdf);
+        l.reenviar(pdf, empresaSstId);
 
         auditoriaService.registrar("REENVIAR_LAUDO", "laudos", l.getId(), l.getEmpresaId(),
                 Map.of("titulo", l.getTitulo(), "arquivo", pdf.getNome()));
@@ -210,7 +236,7 @@ public class LaudoService {
             notificacaoService.notificarUsuario(medicoResponsavel,
                     TipoNotificacao.LAUDO_PENDENTE_ASSINATURA, tituloNotif, msg, null, null, l, null);
         } else {
-            notificacaoService.notificarPerfisDaEmpresa(l.getEmpresaId(),
+            notificacaoService.notificarPerfisDaEmpresa(empresaSstId,
                     Set.of(Perfil.MEDICO_TRABALHO),
                     TipoNotificacao.LAUDO_PENDENTE_ASSINATURA, tituloNotif, msg, null, null, l, null);
         }
@@ -262,20 +288,25 @@ public class LaudoService {
                     || l.getAssinatura().getMedico() == null
                     || l.getAssinatura().getMedico().getId().equals(atual.getId());
         }
-        if (perfil == Perfil.RH_EMPRESA || perfil == Perfil.ESPECIALISTA_SST || perfil == Perfil.ADMIN_EMPRESA) {
+        if (perfil == Perfil.ESPECIALISTA_SST) {
+            return !l.isSigiloMedico()
+                    && l.getCriadoPor() != null
+                    && l.getCriadoPor().getId().equals(atual.getId());
+        }
+        if (perfil == Perfil.RH_EMPRESA || perfil == Perfil.ADMIN_EMPRESA) {
             return !l.isSigiloMedico();
         }
         return false;
     }
 
     public Laudo buscarDoTenant(Long id) {
-        if (TenantContext.isAdministrador()) {
-            return laudoRepository.findById(id)
-                    .orElseThrow(() -> new RecursoNaoEncontradoException("Laudo não encontrado."));
-        }
-        Long empresaId = TenantContext.resolverEmpresaId(null);
-        return laudoRepository.findByIdAndEmpresaId(id, empresaId)
+        Laudo l = laudoRepository.findById(id)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Laudo não encontrado."));
+        if (TenantContext.isAdministrador()) {
+            return l;
+        }
+        TenantContext.exigirMesmaEmpresa(l.getEmpresaId());
+        return l;
     }
 
     public static LaudoResponse paraResposta(Laudo l) {

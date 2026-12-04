@@ -22,7 +22,6 @@ import jakarta.validation.constraints.NotNull;
 
 @RestController
 @RequestMapping("/api")
-@PreAuthorize(Perfis.CONFORMIDADE)
 public class EstruturaEmpresaController {
 
     public record AtivoRequest(@NotNull Boolean ativo) {
@@ -37,6 +36,7 @@ public class EstruturaEmpresaController {
     // --- Unidades ---
 
     @GetMapping("/unidades")
+    @PreAuthorize(Perfis.CONFORMIDADE_E_ADMIN_EMPRESA)
     public List<EstruturaEmpresaService.UnidadeResponse> listarUnidades(
             @RequestParam(required = false) Long empresaId,
             @RequestParam(defaultValue = "false") boolean ativos) {
@@ -45,6 +45,7 @@ public class EstruturaEmpresaController {
 
     @PostMapping("/unidades")
     @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize(Perfis.RH)
     public EstruturaEmpresaService.UnidadeResponse criarUnidade(
             @RequestParam(required = false) Long empresaId,
             @Valid @RequestBody EstruturaEmpresaService.UnidadeForm form) {
@@ -52,12 +53,14 @@ public class EstruturaEmpresaController {
     }
 
     @PutMapping("/unidades/{id}")
+    @PreAuthorize(Perfis.RH)
     public EstruturaEmpresaService.UnidadeResponse atualizarUnidade(@PathVariable Long id,
             @Valid @RequestBody EstruturaEmpresaService.UnidadeForm form) {
         return service.atualizarUnidade(id, form);
     }
 
     @PatchMapping("/unidades/{id}/ativo")
+    @PreAuthorize(Perfis.RH)
     public EstruturaEmpresaService.UnidadeResponse alterarAtivoUnidade(@PathVariable Long id,
             @Valid @RequestBody AtivoRequest req) {
         return service.alterarAtivoUnidade(id, req.ativo());
@@ -66,6 +69,7 @@ public class EstruturaEmpresaController {
     // --- Funções ---
 
     @GetMapping("/funcoes")
+    @PreAuthorize(Perfis.CONFORMIDADE_E_ADMIN_EMPRESA)
     public List<EstruturaEmpresaService.FuncaoResponse> listarFuncoes(
             @RequestParam(required = false) Long empresaId,
             @RequestParam(defaultValue = "false") boolean ativos) {
@@ -74,6 +78,7 @@ public class EstruturaEmpresaController {
 
     @PostMapping("/funcoes")
     @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize(Perfis.RH)
     public EstruturaEmpresaService.FuncaoResponse criarFuncao(
             @RequestParam(required = false) Long empresaId,
             @Valid @RequestBody EstruturaEmpresaService.FuncaoForm form) {
@@ -81,12 +86,14 @@ public class EstruturaEmpresaController {
     }
 
     @PutMapping("/funcoes/{id}")
+    @PreAuthorize(Perfis.RH)
     public EstruturaEmpresaService.FuncaoResponse atualizarFuncao(@PathVariable Long id,
             @Valid @RequestBody EstruturaEmpresaService.FuncaoForm form) {
         return service.atualizarFuncao(id, form);
     }
 
     @PatchMapping("/funcoes/{id}/ativo")
+    @PreAuthorize(Perfis.RH)
     public EstruturaEmpresaService.FuncaoResponse alterarAtivoFuncao(@PathVariable Long id,
             @Valid @RequestBody AtivoRequest req) {
         return service.alterarAtivoFuncao(id, req.ativo());
@@ -95,6 +102,7 @@ public class EstruturaEmpresaController {
     // --- Setores ---
 
     @GetMapping("/setores")
+    @PreAuthorize(Perfis.CONFORMIDADE_E_ADMIN_EMPRESA)
     public List<EstruturaEmpresaService.SetorResponse> listarSetores(
             @RequestParam(required = false) Long empresaId,
             @RequestParam(defaultValue = "false") boolean ativos) {
@@ -103,6 +111,7 @@ public class EstruturaEmpresaController {
 
     @PostMapping("/setores")
     @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize(Perfis.RH)
     public EstruturaEmpresaService.SetorResponse criarSetor(
             @RequestParam(required = false) Long empresaId,
             @Valid @RequestBody EstruturaEmpresaService.SetorForm form) {
@@ -110,12 +119,14 @@ public class EstruturaEmpresaController {
     }
 
     @PutMapping("/setores/{id}")
+    @PreAuthorize(Perfis.RH)
     public EstruturaEmpresaService.SetorResponse atualizarSetor(@PathVariable Long id,
             @Valid @RequestBody EstruturaEmpresaService.SetorForm form) {
         return service.atualizarSetor(id, form);
     }
 
     @PatchMapping("/setores/{id}/ativo")
+    @PreAuthorize(Perfis.RH)
     public EstruturaEmpresaService.SetorResponse alterarAtivoSetor(@PathVariable Long id,
             @Valid @RequestBody AtivoRequest req) {
         return service.alterarAtivoSetor(id, req.ativo());

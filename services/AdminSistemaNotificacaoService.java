@@ -26,6 +26,7 @@ import br.com.saluris.domain.entity.EnvioEmail;
 import br.com.saluris.domain.entity.Usuario;
 import br.com.saluris.domain.enums.Perfil;
 import br.com.saluris.domain.enums.StatusEnvioEmail;
+import br.com.saluris.domain.enums.TipoEmpresa;
 import br.com.saluris.domain.enums.TipoNotificacao;
 import br.com.saluris.exception.RecursoNaoEncontradoException;
 import br.com.saluris.repository.EmpresaRepository;
@@ -115,8 +116,16 @@ public class AdminSistemaNotificacaoService {
     // (não expõe exames, documentos, laudos ou colaboradores)
     // =========================================================================
 
+    public List<NotificacaoResponse> listarAlertasEmpresaAdmin(Long empresaId, Long usuarioId) {
+        return montarRespostas(usuarioId, gerarAlertasEmpresaAdmin(empresaId));
+    }
+
     public PageResponse<NotificacaoResponse> listarParaEmpresaAdmin(Long empresaId, Long usuarioId, Pageable pageable) {
         return paginar(montarRespostas(usuarioId, gerarAlertasEmpresaAdmin(empresaId)), pageable);
+    }
+
+    public static PageResponse<NotificacaoResponse> paginarRespostas(List<NotificacaoResponse> todas, Pageable pageable) {
+        return paginar(todas, pageable);
     }
 
     public long contarNaoLidasEmpresaAdmin(Long empresaId, Long usuarioId) {
@@ -151,35 +160,48 @@ public class AdminSistemaNotificacaoService {
         List<AlertaDefinicao> alertas = new ArrayList<>();
         OffsetDateTime agora = OffsetDateTime.now();
 
-        List<Usuario> usuariosEmpresa = usuarioRepository.filtrar(empresaId, null).stream()
+        List<Usuario> usuariosSst = usuarioRepository.filtrar(empresaId, null).stream()
                 .filter(u -> u.getPerfil() != Perfil.ADMINISTRADOR)
                 .toList();
 
-        List<Usuario> operacionaisAtivos = usuariosEmpresa.stream()
+        List<Usuario> operacionaisSst = usuariosSst.stream()
                 .filter(u -> u.isAtivo() && u.getPerfil().isOperacionalEmpresa())
                 .toList();
 
         List<String> perfisFaltantes = new ArrayList<>();
-        if (operacionaisAtivos.stream().noneMatch(u -> u.getPerfil() == Perfil.RH_EMPRESA)) {
-            perfisFaltantes.add("RH / Empresa");
-        }
-        if (operacionaisAtivos.stream().noneMatch(u -> u.getPerfil() == Perfil.MEDICO_TRABALHO)) {
+        if (operacionaisSst.stream().noneMatch(u -> u.getPerfil() == Perfil.MEDICO_TRABALHO)) {
             perfisFaltantes.add("Médico do Trabalho");
         }
-        if (operacionaisAtivos.stream().noneMatch(u -> u.getPerfil() == Perfil.ESPECIALISTA_SST)) {
+        if (operacionaisSst.stream().noneMatch(u -> u.getPerfil() == Perfil.ESPECIALISTA_SST)) {
             perfisFaltantes.add("Especialista SST");
         }
         if (!perfisFaltantes.isEmpty()) {
             alertas.add(criarAlerta(
                     "empresa_perfis_pendentes_" + empresaId + "_" + perfisFaltantes.size(),
                     TipoNotificacao.URGENCIA,
-                    "Contas da Empresa: Perfis operacionais pendentes de criação",
-                    "Sua empresa ainda não possui conta ativa para: " + String.join(", ", perfisFaltantes)
-                            + ". Os dados de SST da empresa ficam acessíveis apenas aos usuários cadastrados pela Conta Principal.",
+                    "Contas da Empresa SST: Perfis operacionais pendentes de criação",
+                    "Sua empresa SST ainda não possui conta ativa para: " + String.join(", ", perfisFaltantes)
+                            + ". Cadastre os especialistas e médicos no controle de usuários SST.",
                     agora));
         }
 
-        List<Usuario> trocaPendente = usuariosEmpresa.stream()
+        List<Empresa> clientesVinculados = empresaRepository.findByEmpresaSstIdOrderByRazaoSocialAsc(empresaId);
+        List<Usuario> usuariosScope = new ArrayList<>(usuariosSst);
+        for (Empresa cli : clientesVinculados) {
+            List<Usuario> usersCli = usuarioRepository.filtrar(cli.getId(), null);
+            usuariosScope.addAll(usersCli);
+            if (cli.isAtiva() && usersCli.stream().noneMatch(u -> u.isAtivo() && u.getPerfil() == Perfil.RH_EMPRESA)) {
+                alertas.add(criarAlerta(
+                        "cliente_sem_rh_" + cli.getId(),
+                        TipoNotificacao.PREVENTIVO,
+                        "Empresa cliente sem RH ativo: " + nomeEmpresa(cli),
+                        "A empresa cliente " + cli.getRazaoSocial()
+                                + " ainda não possui representante de RH ativo para realizar agendamentos e gerir colaboradores.",
+                        dataSegura(cli.getCriadoEm(), agora)));
+            }
+        }
+
+        List<Usuario> trocaPendente = usuariosScope.stream()
                 .filter(u -> u.isAtivo() && u.getPerfil().isOperacionalEmpresa() && u.isDeveTrocarSenha())
                 .toList();
         if (!trocaPendente.isEmpty()) {
@@ -193,9 +215,9 @@ public class AdminSistemaNotificacaoService {
             alertas.add(criarAlerta(
                     "empresa_usuarios_troca_senha_" + empresaId + "_" + trocaPendente.size(),
                     TipoNotificacao.PREVENTIVO,
-                    "Primeiro Acesso Pendente: " + trocaPendente.size() + " usuário(s) da empresa",
+                    "Primeiro Acesso Pendente: " + trocaPendente.size() + " usuário(s) vinculado(s)",
                     "As contas abaixo ainda não concluíram a definição da senha definitiva: " + emails
-                            + ". Caso necessário, redefina a senha na tela Usuários da Empresa.",
+                            + ". Caso necessário, redefina a senha na gestão de usuários.",
                     agora));
 
             if (smtpHost == null || smtpHost.isBlank()) {
@@ -208,7 +230,7 @@ public class AdminSistemaNotificacaoService {
             }
         }
 
-        Set<String> emailsEmpresa = usuariosEmpresa.stream()
+        Set<String> emailsEmpresa = usuariosScope.stream()
                 .map(u -> u.getEmail().trim().toLowerCase(Locale.ROOT))
                 .collect(Collectors.toSet());
 
@@ -279,7 +301,7 @@ public class AdminSistemaNotificacaoService {
                 .collect(Collectors.toMap(Usuario::getEmpresaId, u -> u, (a, b) -> a));
 
         for (Empresa emp : empresas) {
-            if (!emp.isAtiva()) {
+            if (!emp.isAtiva() || emp.getTipo() == TipoEmpresa.CLIENTE) {
                 continue;
             }
             Usuario adminPrincipal = adminPrincipalPorEmpresa.get(emp.getId());

@@ -1,5 +1,8 @@
 package br.com.saluris.tenant;
 
+import java.util.List;
+import java.util.Set;
+
 import org.hibernate.Session;
 import org.springframework.orm.jpa.EntityManagerFactoryUtils;
 import org.springframework.stereotype.Component;
@@ -46,8 +49,10 @@ public class TenantFilterAspect {
             throw new IllegalStateException(
                     "Acesso a repositório sem EntityManager vinculado: o filtro de empresa não pode ser aplicado.");
         }
+        Set<Long> permitidas = usuario.getEmpresasPermitidas();
         em.unwrap(Session.class)
                 .enableFilter(TenantFilter.NAME)
-                .setParameter(TenantFilter.PARAM, usuario.getEmpresaId());
+                .setParameterList(TenantFilter.PARAM_IDS,
+                        (permitidas == null || permitidas.isEmpty()) ? List.of(-1L) : permitidas);
     }
 }

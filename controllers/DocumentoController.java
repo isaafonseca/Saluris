@@ -55,9 +55,11 @@ public class DocumentoController {
             @RequestParam(required = false) Long colaboradorId,
             @RequestParam(required = false) Long medicoId,
             @RequestParam(required = false) Boolean requerAssinaturaMedica,
+            @RequestParam(required = false) Long empresaId,
+            @RequestParam(required = false) Long especialistaId,
             @RequestParam("arquivo") MultipartFile arquivo) {
         return documentoService.criar(tipoDocumentoId, titulo, descricao, dataEmissao, dataValidade,
-                documentoBaseId, colaboradorId, medicoId, requerAssinaturaMedica, arquivo);
+                documentoBaseId, colaboradorId, medicoId, requerAssinaturaMedica, empresaId, especialistaId, arquivo);
     }
 
     @GetMapping("/{id}/arquivo")

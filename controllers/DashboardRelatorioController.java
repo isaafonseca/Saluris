@@ -13,6 +13,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import br.com.saluris.domain.enums.StatusFluxoExame;
+import br.com.saluris.domain.enums.StatusLaudo;
 import br.com.saluris.domain.enums.StatusValidade;
 import br.com.saluris.security.Perfis;
 import br.com.saluris.service.DashboardRelatorioService;
@@ -36,10 +38,23 @@ public class DashboardRelatorioController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataFim,
             @RequestParam(required = false) Long tipoExameId,
             @RequestParam(required = false) Long colaboradorId,
-            @RequestParam(required = false) StatusValidade statusValidade) {
+            @RequestParam(required = false) StatusValidade statusValidade,
+            @RequestParam(required = false) Long tipoDocumentoId,
+            @RequestParam(required = false) StatusFluxoExame statusFluxo,
+            @RequestParam(required = false) StatusLaudo statusLaudo) {
         FiltroDashboardRelatorio filtro = construirFiltro(
-                empresaId, dataInicio, dataFim, tipoExameId, colaboradorId, statusValidade);
+                empresaId, dataInicio, dataFim, tipoExameId, colaboradorId, statusValidade,
+                tipoDocumentoId, statusFluxo, statusLaudo);
         return service.consultarDashboard(filtro);
+    }
+
+    @GetMapping("/dashboard/volumetria")
+    @PreAuthorize(Perfis.ADMIN_EMPRESA)
+    public DashboardRelatorioService.VolumetriaResponse consultarVolumetria(
+            @RequestParam(required = false) Long empresaId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataInicio,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataFim) {
+        return service.consultarVolumetria(empresaId, dataInicio, dataFim);
     }
 
     @GetMapping("/relatorios/conformidade")
@@ -51,9 +66,13 @@ public class DashboardRelatorioController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataFim,
             @RequestParam(required = false) Long tipoExameId,
             @RequestParam(required = false) Long colaboradorId,
-            @RequestParam(required = false) StatusValidade statusValidade) {
+            @RequestParam(required = false) StatusValidade statusValidade,
+            @RequestParam(required = false) Long tipoDocumentoId,
+            @RequestParam(required = false) StatusFluxoExame statusFluxo,
+            @RequestParam(required = false) StatusLaudo statusLaudo) {
         FiltroDashboardRelatorio filtro = construirFiltro(
-                empresaId, dataInicio, dataFim, tipoExameId, colaboradorId, statusValidade);
+                empresaId, dataInicio, dataFim, tipoExameId, colaboradorId, statusValidade,
+                tipoDocumentoId, statusFluxo, statusLaudo);
         var rel = service.gerarRelatorio(formato, tipo, filtro);
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(rel.contentType()))
@@ -72,7 +91,10 @@ public class DashboardRelatorioController {
             LocalDate dataFim,
             Long tipoExameId,
             Long colaboradorId,
-            StatusValidade statusValidade) {
+            StatusValidade statusValidade,
+            Long tipoDocumentoId,
+            StatusFluxoExame statusFluxo,
+            StatusLaudo statusLaudo) {
         LocalDate inicio = dataInicio;
         LocalDate fim = dataFim;
         if (inicio != null && fim != null && inicio.isAfter(fim)) {
@@ -82,12 +104,16 @@ public class DashboardRelatorioController {
         }
         Long tipoIdValido = (tipoExameId != null && tipoExameId > 0) ? tipoExameId : null;
         Long colabIdValido = (colaboradorId != null && colaboradorId > 0) ? colaboradorId : null;
+        Long tipoDocValido = (tipoDocumentoId != null && tipoDocumentoId > 0) ? tipoDocumentoId : null;
         return new FiltroDashboardRelatorio(
                 empresaId,
                 inicio,
                 fim,
                 tipoIdValido,
                 colabIdValido,
-                statusValidade);
+                statusValidade,
+                tipoDocValido,
+                statusFluxo,
+                statusLaudo);
     }
 }

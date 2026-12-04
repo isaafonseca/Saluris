@@ -38,7 +38,7 @@ public class ExameController {
     }
 
     @GetMapping
-    @PreAuthorize(Perfis.CONFORMIDADE)
+    @PreAuthorize(Perfis.CONFORMIDADE_E_ADMIN_EMPRESA)
     public PageResponse<ExameService.ExameResponse> listar(
             @RequestParam(required = false) Long empresaId,
             @RequestParam(required = false) Long colaboradorId,

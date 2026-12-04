@@ -30,7 +30,7 @@ public class MatrizExameController {
     }
 
     @GetMapping
-    @PreAuthorize(Perfis.CONFORMIDADE)
+    @PreAuthorize(Perfis.CONFORMIDADE_E_ADMIN_EMPRESA)
     public List<MatrizExameService.MatrizExameResponse> listar(
             @RequestParam(required = false) Long empresaId,
             @RequestParam(required = false) Long funcaoId,

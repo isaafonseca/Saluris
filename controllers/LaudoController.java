@@ -54,8 +54,9 @@ public class LaudoController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataValidade,
             @RequestParam(required = false) Long colaboradorId,
             @RequestParam(required = false) Long medicoId,
+            @RequestParam(required = false) Long empresaId,
             @RequestParam("arquivo") MultipartFile arquivo) {
-        return laudoService.criar(tipoLaudoId, titulo, descricao, dataEmissao, dataValidade, colaboradorId, medicoId, arquivo);
+        return laudoService.criar(tipoLaudoId, titulo, descricao, dataEmissao, dataValidade, colaboradorId, medicoId, empresaId, arquivo);
     }
 
     @PostMapping(value = "/{id}/reenviar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

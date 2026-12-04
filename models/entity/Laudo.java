@@ -77,19 +77,31 @@ public class Laudo extends TenantAuditableEntity {
     // --- comportamento de domínio ---
 
     public void homologar(Usuario medico) {
+        homologar(medico, null);
+    }
+
+    public void homologar(Usuario medico, Long empresaSstId) {
         exigirAguardandoAssinatura();
-        this.assinatura = AssinaturaMedica.assinadaPor(medico, getEmpresaId());
+        this.assinatura = AssinaturaMedica.assinadaPor(medico, getEmpresaId(), empresaSstId);
         this.status = StatusLaudo.HOMOLOGADO;
     }
 
     public void recusar(Usuario medico, String justificativa) {
+        recusar(medico, null, justificativa);
+    }
+
+    public void recusar(Usuario medico, Long empresaSstId, String justificativa) {
         exigirAguardandoAssinatura();
-        this.assinatura = AssinaturaMedica.recusadaPor(medico, getEmpresaId(), justificativa);
+        this.assinatura = AssinaturaMedica.recusadaPor(medico, getEmpresaId(), empresaSstId, justificativa);
         this.status = StatusLaudo.REVISADO_PENDENTE;
     }
 
     /** Após a revisão, o Especialista reenvia um novo PDF e o laudo volta para a fila do médico. */
     public void reenviar(ArquivoPdf novoArquivo) {
+        reenviar(novoArquivo, null);
+    }
+
+    public void reenviar(ArquivoPdf novoArquivo, Long empresaSstId) {
         if (status != StatusLaudo.REVISADO_PENDENTE) {
             throw new RegraNegocioException("Somente laudos em revisão podem ser reenviados.");
         }
@@ -101,7 +113,7 @@ public class Laudo extends TenantAuditableEntity {
                 && medicoResponsavel.getCrm() != null
                 && medicoResponsavel.getCrmUf() != null;
         this.assinatura = medicoValido
-                ? AssinaturaMedica.atribuidaA(medicoResponsavel, getEmpresaId())
+                ? AssinaturaMedica.atribuidaA(medicoResponsavel, getEmpresaId(), empresaSstId)
                 : null;
         this.status = StatusLaudo.AGUARDANDO_ASSINATURA;
     }
