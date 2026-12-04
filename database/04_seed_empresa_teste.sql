@@ -12,8 +12,6 @@
 --   * RH Alfa Metalurgia: rh.alfa@saluris.com.br
 --   * RH Beta Logística : rh.beta@saluris.com.br
 -- =============================================================================
-BEGIN;
-
 DO $$
 DECLARE
     v_senha_padrao      VARCHAR(100);
@@ -271,17 +269,17 @@ BEGIN
             SELECT id INTO v_a_f3_id FROM funcoes WHERE empresa_id = v_alfa_id AND nome = 'Analista Administrativo';
 
             -- Setores
-            INSERT INTO setores (empresa_id, nome, descricao, ativa)
+            INSERT INTO setores (empresa_id, nome, descricao, ativo)
             VALUES (v_alfa_id, 'Caldeiraria e Solda', 'Galpão industrial com ruído contínuo e partículas em suspensão.', TRUE)
             ON CONFLICT (empresa_id, nome) DO NOTHING;
             SELECT id INTO v_a_s1_id FROM setores WHERE empresa_id = v_alfa_id AND nome = 'Caldeiraria e Solda';
 
-            INSERT INTO setores (empresa_id, nome, descricao, ativa)
+            INSERT INTO setores (empresa_id, nome, descricao, ativo)
             VALUES (v_alfa_id, 'Logística Interna', 'Área de movimentação, docas e expedição.', TRUE)
             ON CONFLICT (empresa_id, nome) DO NOTHING;
             SELECT id INTO v_a_s2_id FROM setores WHERE empresa_id = v_alfa_id AND nome = 'Logística Interna';
 
-            INSERT INTO setores (empresa_id, nome, descricao, ativa)
+            INSERT INTO setores (empresa_id, nome, descricao, ativo)
             VALUES (v_alfa_id, 'Administrativo', 'Escritórios e controle operacional.', TRUE)
             ON CONFLICT (empresa_id, nome) DO NOTHING;
             SELECT id INTO v_a_s3_id FROM setores WHERE empresa_id = v_alfa_id AND nome = 'Administrativo';
@@ -725,17 +723,17 @@ BEGIN
             SELECT id INTO v_b_f3_id FROM funcoes WHERE empresa_id = v_beta_id AND nome = 'Assistente de Expedição';
 
             -- Setores
-            INSERT INTO setores (empresa_id, nome, descricao, ativa)
+            INSERT INTO setores (empresa_id, nome, descricao, ativo)
             VALUES (v_beta_id, 'Transporte Rodoviário', 'Operação externa de frotas pesadas.', TRUE)
             ON CONFLICT (empresa_id, nome) DO NOTHING;
             SELECT id INTO v_b_s1_id FROM setores WHERE empresa_id = v_beta_id AND nome = 'Transporte Rodoviário';
 
-            INSERT INTO setores (empresa_id, nome, descricao, ativa)
+            INSERT INTO setores (empresa_id, nome, descricao, ativo)
             VALUES (v_beta_id, 'Armazenagem e Docas', 'Recebimento, estocagem e carregamento.', TRUE)
             ON CONFLICT (empresa_id, nome) DO NOTHING;
             SELECT id INTO v_b_s2_id FROM setores WHERE empresa_id = v_beta_id AND nome = 'Armazenagem e Docas';
 
-            INSERT INTO setores (empresa_id, nome, descricao, ativa)
+            INSERT INTO setores (empresa_id, nome, descricao, ativo)
             VALUES (v_beta_id, 'Administrativo Logístico', 'Torre de controle e roteirização.', TRUE)
             ON CONFLICT (empresa_id, nome) DO NOTHING;
             SELECT id INTO v_b_s3_id FROM setores WHERE empresa_id = v_beta_id AND nome = 'Administrativo Logístico';
@@ -983,5 +981,3 @@ BEGIN
 
     RAISE NOTICE 'Massa de dados fictícios verificada/aplicada (SST ID=%, Alfa ID=%, Beta ID=%).', v_sst_id, v_alfa_id, v_beta_id;
 END $$;
-
-COMMIT;

@@ -66,6 +66,11 @@ public class SchemaInitializer implements ApplicationRunner {
                 executarScript(conn, "db/04_seed_empresa_teste.sql");
             } catch (SQLException e) {
                 log.error("Falha ao aplicar massa de dados de teste (04_seed_empresa_teste.sql): {}", e.getMessage(), e);
+                try (Statement rb = conn.createStatement()) {
+                    rb.execute("ROLLBACK");
+                } catch (SQLException ignored) {
+                    // Conexão já fora de transação aberta
+                }
             }
         }
     }
