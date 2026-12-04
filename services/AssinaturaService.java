@@ -288,8 +288,8 @@ public class AssinaturaService {
             notificacaoService.notificarUsuario(exame.getEspecialistaResponsavel(),
                     tipo, titulo, msg, exame, null, null, null);
         } else {
-            Long empresaSstId = empresaRepository.findEmpresaSstIdById(exame.getEmpresaId())
-                    .orElse(exame.getEmpresaId());
+            Long sstId = empresaRepository.findEmpresaSstIdById(exame.getEmpresaId());
+            Long empresaSstId = sstId != null ? sstId : exame.getEmpresaId();
             notificacaoService.notificarPerfisDaEmpresa(empresaSstId,
                     Set.of(Perfil.ESPECIALISTA_SST),
                     tipo, titulo, msg, exame, null, null, null);

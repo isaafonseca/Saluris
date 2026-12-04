@@ -160,7 +160,8 @@ public class DocumentoService {
         } else {
             empresaId = TenantContext.resolverEmpresaId(empresaIdParam);
         }
-        Long empresaSstId = empresaRepository.findEmpresaSstIdById(empresaId).orElse(empresaId);
+        Long sstId = empresaRepository.findEmpresaSstIdById(empresaId);
+        Long empresaSstId = sstId != null ? sstId : empresaId;
 
         TipoDocumento tipo = tipoDocumentoRepository.findById(tipoDocumentoId)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Tipo de documento não encontrado."));

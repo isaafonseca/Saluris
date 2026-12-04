@@ -155,7 +155,7 @@ public class LaudoService {
         } else {
             empresaId = TenantContext.resolverEmpresaId(empresaIdParam);
         }
-        Long empresaSstId = empresaRepository.findEmpresaSstIdById(empresaId).orElse(empresaId);
+        Long empresaSstId = resolverEmpresaSst(empresaId);
 
         TipoLaudo tipo = tipoLaudoRepository.findById(tipoLaudoId)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Tipo de laudo não encontrado."));
@@ -222,7 +222,7 @@ public class LaudoService {
                 && (l.getCriadoPor() == null || !l.getCriadoPor().getId().equals(atual.getId()))) {
             throw new AccessDeniedException("Acesso negado: este laudo pertence a outro Especialista em SST.");
         }
-        Long empresaSstId = empresaRepository.findEmpresaSstIdById(l.getEmpresaId()).orElse(l.getEmpresaId());
+        Long empresaSstId = resolverEmpresaSst(l.getEmpresaId());
         ArquivoPdf pdf = arquivoStorageService.armazenarPdf(arquivo, l.getEmpresaId());
         l.reenviar(pdf, empresaSstId);
 
@@ -307,6 +307,11 @@ public class LaudoService {
         }
         TenantContext.exigirMesmaEmpresa(l.getEmpresaId());
         return l;
+    }
+
+    private Long resolverEmpresaSst(Long empresaClienteId) {
+        Long sstId = empresaRepository.findEmpresaSstIdById(empresaClienteId);
+        return sstId != null ? sstId : empresaClienteId;
     }
 
     public static LaudoResponse paraResposta(Laudo l) {

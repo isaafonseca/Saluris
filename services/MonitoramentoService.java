@@ -268,6 +268,7 @@ public class MonitoramentoService {
     }
 
     private Long resolverEmpresaSst(Long empresaClienteId) {
-        return empresaRepository.findEmpresaSstIdById(empresaClienteId).orElse(empresaClienteId);
+        Long sstId = empresaRepository.findEmpresaSstIdById(empresaClienteId);
+        return sstId != null ? sstId : empresaClienteId;
     }
 }

@@ -343,7 +343,8 @@ public class ExameService {
     }
 
     private Long resolverEmpresaSst(Long empresaClienteId) {
-        return empresaRepository.findEmpresaSstIdById(empresaClienteId).orElse(empresaClienteId);
+        Long sstId = empresaRepository.findEmpresaSstIdById(empresaClienteId);
+        return sstId != null ? sstId : empresaClienteId;
     }
 
     public static ExameResponse paraResposta(Exame e, LocalDate hoje) {
